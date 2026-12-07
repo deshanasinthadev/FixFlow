@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
-import { useDb, useQuery } from '../../db/store'
+import { useQuery } from '../../db/store'
 import { formatLKR } from '../../lib/format'
 import { downloadText, stamp } from '../../lib/download'
 import { toCsv } from '../../csv/pipeline'
 import { saleCostOfGoods, saleRevenue } from '../../domain/calculations'
-import { computeSeries } from '../../modules/dashboard/figures'
+import { collectRepairReceipts, computeSeries } from '../dashboard/figures'
 
 type Range = 'today' | 'week' | 'month' | 'custom'
 
@@ -42,8 +42,6 @@ const startOf = (d: Date) => {
  * period by whatever nobody has paid yet.
  */
 export function ReportsPage({ branchId }: { branchId: string }) {
-  const { db: _db } = useDb()
-  void _db
   const [range, setRange] = useState<Range>('month')
   const [customFrom, setCustomFrom] = useState('')
   const [customTo, setCustomTo] = useState('')
@@ -52,6 +50,7 @@ export function ReportsPage({ branchId }: { branchId: string }) {
     async (d) => ({
       sales: await d.sales.list({ branchId }),
       invoices: await d.invoices.list({ branchId }),
+      payments: await d.payments.list({ branchId }),
       expenses: await d.expenses.list({ branchId }),
     }),
     [branchId],
@@ -59,6 +58,7 @@ export function ReportsPage({ branchId }: { branchId: string }) {
 
   const sales = data?.sales ?? []
   const invoices = data?.invoices ?? []
+  const repairReceipts = useMemo(() => collectRepairReceipts(data?.invoices ?? [], data?.payments ?? []), [data])
   const expenses = data?.expenses ?? []
 
   const window = useMemo(() => {
@@ -95,12 +95,12 @@ export function ReportsPage({ branchId }: { branchId: string }) {
       saleCount += 1
     }
 
-    let repairIncome = 0
+    const repairIncome = repairReceipts.reduce((sum, receipt) =>
+      inWindow(receipt.paidAt) ? sum + receipt.amount : sum, 0)
     let outstanding = 0
     for (const invoice of invoices) {
-      if (!invoice.repairId) continue
+      if (!invoice.repairId || invoice.status === 'draft' || invoice.status === 'cancelled') continue
       if (!inWindow(invoice.createdAt)) continue
-      repairIncome += invoice.paidTotal
       outstanding += invoice.balanceDue
     }
 
@@ -118,11 +118,11 @@ export function ReportsPage({ branchId }: { branchId: string }) {
       saleCount, outstanding,
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sales, invoices, expenses, window])
+  }, [sales, invoices, expenses, repairReceipts, window])
 
   const series = useMemo(
-    () => computeSeries({ sales, invoices, expenses }, range === 'month' || range === 'custom' ? 'month' : 'day', range === 'month' || range === 'custom' ? 6 : 7),
-    [sales, invoices, expenses, range],
+    () => computeSeries({ sales, repairReceipts, expenses }, range === 'month' || range === 'custom' ? 'month' : 'day', range === 'month' || range === 'custom' ? 6 : 7),
+    [sales, repairReceipts, expenses, range],
   )
 
   const exportCsv = () => {

@@ -29,15 +29,16 @@ service firebase.storage {
     function isTechnician() { return role() == 'technician'; }
     function isCashier() { return role() == 'cashier'; }
     function isStaff() { return isAdmin() || isManager() || isTechnician() || isCashier(); }
+    function owns(ownerId) { return signedIn() && request.auth.uid == ownerId; }
 
     // Mirrors MAX_UPLOAD_BYTES in src/firebase/storage.ts. Keeping the two in
     // step matters: a client-side check is a convenience, this is the gate.
     function withinSizeLimit() {
-      return request.resource.size < 10 * 1024 * 1024;
+      return request.resource.size > 0 && request.resource.size <= 10 * 1024 * 1024;
     }
 
     function isImage() {
-      return request.resource.contentType.matches('image/.*');
+      return request.resource.contentType in ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
     }
 
     function isPdf() {
@@ -46,7 +47,7 @@ service firebase.storage {
 
     // ---- profile pictures: you may write your own folder only ----
     match /profile-images/{ownerId}/{fileName} {
-      allow read: if signedIn();
+      allow read: if owns(ownerId) || isStaff();
       allow write: if signedIn()
                    && request.auth.uid == ownerId
                    && withinSizeLimit()
@@ -56,7 +57,7 @@ service firebase.storage {
     // ---- photos of a device / the reported issue ----
     // Uploaded by the customer filing the job, or by staff on their behalf.
     match /device-images/{ownerId}/{fileName} {
-      allow read: if signedIn();
+      allow read: if owns(ownerId) || isStaff();
       allow write: if signedIn()
                    && (isStaff() || request.auth.uid == ownerId)
                    && withinSizeLimit()
@@ -64,7 +65,7 @@ service firebase.storage {
     }
 
     match /issue-images/{ownerId}/{fileName} {
-      allow read: if signedIn();
+      allow read: if owns(ownerId) || isStaff();
       allow write: if signedIn()
                    && (isStaff() || request.auth.uid == ownerId)
                    && withinSizeLimit()
@@ -74,16 +75,16 @@ service firebase.storage {
     // ---- technician certificates and documents ----
     // A technician may upload their own; only a manager/admin may remove them.
     match /technician-documents/{ownerId}/{fileName} {
-      allow read: if signedIn();
+      allow read: if owns(ownerId) || isAdmin() || isManager();
       allow write: if signedIn()
-                   && (request.auth.uid == ownerId || isStaff())
+                   && (owns(ownerId) || isAdmin() || isManager())
                    && withinSizeLimit()
                    && (isImage() || isPdf());
     }
 
     // ---- repair reports, job cards, warranty files ----
     match /repair-files/{ownerId}/{fileName} {
-      allow read: if signedIn();
+      allow read: if owns(ownerId) || isStaff();
       allow write: if signedIn()
                    && isStaff()
                    && withinSizeLimit()
@@ -94,7 +95,7 @@ service firebase.storage {
     // Written by staff (or a Cloud Function acting with admin privileges).
     // Never writable by a customer: an invoice is a financial document.
     match /invoice-files/{ownerId}/{fileName} {
-      allow read: if signedIn();
+      allow read: if owns(ownerId) || isAdmin() || isManager() || isCashier();
       allow write: if signedIn()
                    && (isAdmin() || isManager() || isCashier())
                    && withinSizeLimit()

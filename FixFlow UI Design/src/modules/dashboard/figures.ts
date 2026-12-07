@@ -1,4 +1,4 @@
-import type { RepairJob, Sale } from '../../domain/types'
+import type { Invoice, Payment, RepairJob, Sale } from '../../domain/types'
 import type { Product } from '../../db/schema'
 import { saleCostOfGoods, saleRevenue } from '../../domain/calculations'
 
@@ -29,12 +29,6 @@ export interface DashboardFigures {
   criticalStockItems: number
 }
 
-const startOfDay = (d: Date): number => {
-  const copy = new Date(d)
-  copy.setHours(0, 0, 0, 0)
-  return copy.getTime()
-}
-
 /** Statuses that mean the shop is working the job, matching countRepairs. */
 const ACTIVE = new Set(['diagnosing', 'approved', 'repairing', 'testing', 'waiting_for_parts'])
 
@@ -50,15 +44,12 @@ export const computeDashboardFigures = (
   input: { repairs: RepairJob[]; sales: Sale[]; products: Product[] },
   now: Date = new Date(),
 ): DashboardFigures => {
-  const dayStart = startOfDay(now)
-  const dayEnd = dayStart + 86_400_000
+  const today = dayKey(now)
 
   let todaySales = 0
   let todaySaleCount = 0
   for (const sale of input.sales) {
-    const at = new Date(sale.createdAt).getTime()
-    if (Number.isNaN(at)) continue
-    if (at >= dayStart && at < dayEnd) {
+    if (dayKey(new Date(sale.createdAt)) === today) {
       todaySales += sale.total
       todaySaleCount += 1
     }
@@ -129,12 +120,17 @@ export interface SeriesPoint {
   expenses: number
 }
 
-/** The narrowest invoice shape these figures read. */
-export interface RepairInvoiceLike {
-  repairId: string
-  /** What has actually been collected, not what was billed. */
-  paidTotal: number
-  createdAt: string
+export interface RepairReceipt {
+  /** Collected amount, or a negative amount for a reversal. */
+  amount: number
+  paidAt: string
+}
+
+export const collectRepairReceipts = (invoices: Invoice[], payments: Payment[]): RepairReceipt[] => {
+  const repairInvoiceIds = new Set(invoices.filter((invoice) => invoice.repairId).map((invoice) => invoice.id))
+  return payments
+    .filter((payment) => repairInvoiceIds.has(payment.invoiceId) && (payment.status === 'paid' || payment.status === 'refunded'))
+    .map((payment) => ({ paidAt: payment.paidAt, amount: payment.status === 'refunded' ? -payment.amount : payment.amount }))
 }
 
 export interface ExpenseLike {
@@ -142,13 +138,11 @@ export interface ExpenseLike {
   spentAt: string
 }
 
-const dayKey = (d: Date): string => {
-  const copy = new Date(d)
-  copy.setHours(0, 0, 0, 0)
-  return copy.toISOString().slice(0, 10)
-}
+const monthKey = (d: Date): string =>
+  Number.isNaN(d.getTime()) ? '' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
 
-const monthKey = (d: Date): string => d.toISOString().slice(0, 7)
+const dayKey = (d: Date): string =>
+  Number.isNaN(d.getTime()) ? '' : `${monthKey(d)}-${String(d.getDate()).padStart(2, '0')}`
 
 /**
  * Income booked today, from records only.
@@ -158,7 +152,7 @@ const monthKey = (d: Date): string => d.toISOString().slice(0, 7)
  * day by whatever nobody has handed over yet.
  */
 export const computeMoneyFigures = (
-  input: { sales: Sale[]; invoices: RepairInvoiceLike[]; expenses: ExpenseLike[] },
+  input: { sales: Sale[]; repairReceipts: RepairReceipt[]; expenses: ExpenseLike[] },
   now: Date = new Date(),
 ): MoneyFigures => {
   const today = dayKey(now)
@@ -172,10 +166,9 @@ export const computeMoneyFigures = (
   }
 
   let todayRepairIncome = 0
-  for (const invoice of input.invoices) {
-    if (!invoice.repairId) continue
-    if (dayKey(new Date(invoice.createdAt)) !== today) continue
-    todayRepairIncome += invoice.paidTotal
+  for (const receipt of input.repairReceipts) {
+    if (dayKey(new Date(receipt.paidAt)) !== today) continue
+    todayRepairIncome += receipt.amount
   }
 
   let todayExpenses = 0
@@ -200,7 +193,7 @@ export const computeMoneyFigures = (
  * compressing the gaps out of the chart.
  */
 export const computeSeries = (
-  input: { sales: Sale[]; invoices: RepairInvoiceLike[]; expenses: ExpenseLike[] },
+  input: { sales: Sale[]; repairReceipts: RepairReceipt[]; expenses: ExpenseLike[] },
   granularity: 'day' | 'month',
   buckets: number,
   now: Date = new Date(),
@@ -231,10 +224,9 @@ export const computeSeries = (
     const key = keyOf(new Date(sale.createdAt))
     if (keys.includes(key)) add(revenueBy, key, saleRevenue(sale))
   }
-  for (const invoice of input.invoices) {
-    if (!invoice.repairId) continue
-    const key = keyOf(new Date(invoice.createdAt))
-    if (keys.includes(key)) add(revenueBy, key, invoice.paidTotal)
+  for (const receipt of input.repairReceipts) {
+    const key = keyOf(new Date(receipt.paidAt))
+    if (keys.includes(key)) add(revenueBy, key, receipt.amount)
   }
   for (const expense of input.expenses) {
     const key = keyOf(new Date(expense.spentAt))
@@ -267,7 +259,10 @@ export const countOverdueRepairs = (repairs: RepairJob[], now: Date = new Date()
   for (const job of repairs) {
     if (job.status === 'delivered' || job.status === 'cancelled') continue
     if (!job.expectedCompletion) continue
-    if (dayKey(new Date(job.expectedCompletion)) < today) count += 1
+    const due = /^\d{4}-\d{2}-\d{2}$/.test(job.expectedCompletion)
+      ? job.expectedCompletion
+      : dayKey(new Date(job.expectedCompletion))
+    if (due && due < today) count += 1
   }
   return count
 }

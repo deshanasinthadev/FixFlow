@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto'
+import Dexie from 'dexie'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createDb } from './dexie'
 import { seedProducts } from './seed'
@@ -27,6 +28,39 @@ const row = (over: Record<string, unknown> = {}) => ({
 })
 
 describe('ready()', () => {
+  it('upgrades legacy Colombo stock, history and CSV undo data without replacing records', async () => {
+    const name = `fixflow-legacy-catalogue-${++uid}`
+    const previous = new Dexie(name)
+    previous.version(1).stores({
+      products: 'id, sku, branchId, name, category',
+      movements: 'id, productId, at',
+      batches: 'id, at',
+    })
+    const original = { ...seedProducts[0], branchId: 'colombo' }
+    const at = new Date().toISOString()
+    await previous.table('products').add(original)
+    await previous.table('movements').add({
+      id: 'legacy-movement', productId: original.id, branchId: 'colombo', at,
+    })
+    await previous.table('batches').add({
+      id: 'legacy-batch', at, undoneAt: null, createdIds: [],
+      overwritten: [{ id: original.id, before: original }],
+    })
+    previous.close()
+
+    const upgraded = createDb(name)
+    await upgraded.ready()
+    expect(await upgraded.products.findBySku(original.sku, 'br_colombo')).toEqual({
+      ...original, branchId: 'br_colombo',
+    })
+    expect(await upgraded.movements.forProduct(original.id)).toMatchObject([
+      { id: 'legacy-movement', branchId: 'br_colombo' },
+    ])
+    await upgraded.imports.undo('legacy-batch')
+    expect((await upgraded.products.get(original.id))?.branchId).toBe('br_colombo')
+    expect((await createDb(name).products.get(original.id))?.stockOnHand).toBe(original.stockOnHand)
+  })
+
   it('seeds the demo catalogue once', async () => {
     const products = await db.products.list()
     expect(products).toHaveLength(seedProducts.length)
@@ -50,12 +84,12 @@ describe('ready()', () => {
 describe('products.create()', () => {
   it('refuses a duplicate SKU in the same branch', async () => {
     await expect(
-      db.products.create({ ...row(), sku: seedProducts[0].sku, branchId: 'colombo' } as never),
+      db.products.create({ ...row(), sku: seedProducts[0].sku, branchId: 'br_colombo' } as never),
     ).rejects.toThrow(/already exists/)
   })
 
   it('records opening stock in the ledger', async () => {
-    const created = await db.products.create({ ...row(), sku: 'NEW-1', branchId: 'colombo' } as never)
+    const created = await db.products.create({ ...row(), sku: 'NEW-1', branchId: 'br_colombo' } as never)
     const movements = await db.movements.forProduct(created.id)
     expect(movements).toHaveLength(1)
     expect(movements[0]).toMatchObject({ before: 0, after: 10, qty: 10 })
@@ -66,24 +100,24 @@ describe('imports.products()', () => {
   it('creates new rows and reports the counts', async () => {
     const res = await db.imports.products(
       [row({ sku: 'IMP-1' }), row({ sku: 'IMP-2' })],
-      { branchId: 'colombo', strategy: 'update', filename: 'supplier.csv' },
+      { branchId: 'br_colombo', strategy: 'update', filename: 'supplier.csv' },
     )
     expect(res).toMatchObject({ created: 2, updated: 0, skipped: 0 })
-    expect(await db.products.findBySku('IMP-1', 'colombo')).toBeDefined()
+    expect(await db.products.findBySku('IMP-1', 'br_colombo')).toBeDefined()
   })
 
   it("with strategy 'update' overwrites an existing SKU but keeps its stock", async () => {
-    const existing = await db.products.findBySku(seedProducts[0].sku, 'colombo')
+    const existing = await db.products.findBySku(seedProducts[0].sku, 'br_colombo')
     expect(existing).toBeDefined()
     const stockBefore = existing!.stockOnHand
 
     const res = await db.imports.products(
       [row({ sku: seedProducts[0].sku, name: 'Renamed by import', priceCents: 999900, stockOnHand: 77 })],
-      { branchId: 'colombo', strategy: 'update', filename: 'supplier.csv' },
+      { branchId: 'br_colombo', strategy: 'update', filename: 'supplier.csv' },
     )
     expect(res).toMatchObject({ created: 0, updated: 1 })
 
-    const after = await db.products.findBySku(seedProducts[0].sku, 'colombo')
+    const after = await db.products.findBySku(seedProducts[0].sku, 'br_colombo')
     expect(after!.name).toBe('Renamed by import')
     expect(after!.priceCents).toBe(999900)
     // Importing must not silently rewrite stock — that belongs to the ledger.
@@ -91,13 +125,13 @@ describe('imports.products()', () => {
   })
 
   it("with strategy 'skip' leaves the existing row untouched", async () => {
-    const before = await db.products.findBySku(seedProducts[0].sku, 'colombo')
+    const before = await db.products.findBySku(seedProducts[0].sku, 'br_colombo')
     const res = await db.imports.products(
       [row({ sku: seedProducts[0].sku, name: 'Should not apply' })],
-      { branchId: 'colombo', strategy: 'skip', filename: 'supplier.csv' },
+      { branchId: 'br_colombo', strategy: 'skip', filename: 'supplier.csv' },
     )
     expect(res).toMatchObject({ created: 0, updated: 0, skipped: 1 })
-    const after = await db.products.findBySku(seedProducts[0].sku, 'colombo')
+    const after = await db.products.findBySku(seedProducts[0].sku, 'br_colombo')
     expect(after!.name).toBe(before!.name)
   })
 
@@ -108,7 +142,7 @@ describe('imports.products()', () => {
     )
     expect(res).toMatchObject({ created: 1, updated: 0 })
 
-    const colombo = await db.products.findBySku(seedProducts[0].sku, 'colombo')
+    const colombo = await db.products.findBySku(seedProducts[0].sku, 'br_colombo')
     const kandy = await db.products.findBySku(seedProducts[0].sku, 'kandy')
     expect(colombo!.name).not.toBe('Kandy copy')
     expect(kandy!.name).toBe('Kandy copy')
@@ -117,9 +151,9 @@ describe('imports.products()', () => {
   it('writes an opening movement for imported stock', async () => {
     const res = await db.imports.products(
       [row({ sku: 'IMP-STK', stockOnHand: 25 })],
-      { branchId: 'colombo', strategy: 'update', filename: 'supplier.csv' },
+      { branchId: 'br_colombo', strategy: 'update', filename: 'supplier.csv' },
     )
-    const product = await db.products.findBySku('IMP-STK', 'colombo')
+    const product = await db.products.findBySku('IMP-STK', 'br_colombo')
     const movements = await db.movements.forProduct(product!.id)
     expect(movements).toHaveLength(1)
     expect(movements[0]).toMatchObject({ type: 'opening', after: 25, refId: res.batchId })
@@ -127,7 +161,7 @@ describe('imports.products()', () => {
 
   it('records a batch so the import can be undone', async () => {
     await db.imports.products([row({ sku: 'IMP-B' })], {
-      branchId: 'colombo', strategy: 'update', filename: 'supplier.csv',
+      branchId: 'br_colombo', strategy: 'update', filename: 'supplier.csv',
     })
     const batches = await db.imports.list()
     expect(batches).toHaveLength(1)
@@ -139,35 +173,35 @@ describe('imports.undo()', () => {
   it('deletes rows the import created, along with their movements', async () => {
     const res = await db.imports.products(
       [row({ sku: 'UNDO-1' }), row({ sku: 'UNDO-2' })],
-      { branchId: 'colombo', strategy: 'update', filename: 'supplier.csv' },
+      { branchId: 'br_colombo', strategy: 'update', filename: 'supplier.csv' },
     )
-    const created = await db.products.findBySku('UNDO-1', 'colombo')
+    const created = await db.products.findBySku('UNDO-1', 'br_colombo')
     expect((await db.movements.forProduct(created!.id)).length).toBe(1)
 
     await db.imports.undo(res.batchId)
 
-    expect(await db.products.findBySku('UNDO-1', 'colombo')).toBeUndefined()
+    expect(await db.products.findBySku('UNDO-1', 'br_colombo')).toBeUndefined()
     expect(await db.movements.forProduct(created!.id)).toHaveLength(0)
   })
 
   it('restores the rows it overwrote', async () => {
-    const before = await db.products.findBySku(seedProducts[1].sku, 'colombo')
+    const before = await db.products.findBySku(seedProducts[1].sku, 'br_colombo')
     const res = await db.imports.products(
       [row({ sku: seedProducts[1].sku, name: 'Clobbered', priceCents: 1 })],
-      { branchId: 'colombo', strategy: 'update', filename: 'supplier.csv' },
+      { branchId: 'br_colombo', strategy: 'update', filename: 'supplier.csv' },
     )
-    expect((await db.products.findBySku(seedProducts[1].sku, 'colombo'))!.name).toBe('Clobbered')
+    expect((await db.products.findBySku(seedProducts[1].sku, 'br_colombo'))!.name).toBe('Clobbered')
 
     await db.imports.undo(res.batchId)
 
-    const after = await db.products.findBySku(seedProducts[1].sku, 'colombo')
+    const after = await db.products.findBySku(seedProducts[1].sku, 'br_colombo')
     expect(after!.name).toBe(before!.name)
     expect(after!.priceCents).toBe(before!.priceCents)
   })
 
   it('refuses to undo twice', async () => {
     const res = await db.imports.products([row({ sku: 'UNDO-3' })], {
-      branchId: 'colombo', strategy: 'update', filename: 'supplier.csv',
+      branchId: 'br_colombo', strategy: 'update', filename: 'supplier.csv',
     })
     await db.imports.undo(res.batchId)
     await expect(db.imports.undo(res.batchId)).rejects.toThrow(/already undone/)
@@ -177,7 +211,7 @@ describe('imports.undo()', () => {
     const before = await db.products.list()
     const res = await db.imports.products(
       [row({ sku: 'UNDO-4' }), row({ sku: seedProducts[2].sku, name: 'Temp rename' })],
-      { branchId: 'colombo', strategy: 'update', filename: 'supplier.csv' },
+      { branchId: 'br_colombo', strategy: 'update', filename: 'supplier.csv' },
     )
     await db.imports.undo(res.batchId)
     const after = await db.products.list()

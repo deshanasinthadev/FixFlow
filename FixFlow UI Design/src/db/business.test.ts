@@ -416,6 +416,30 @@ describe('repairs.assignTechnician', () => {
   })
 })
 
+describe('repairs.autoAssign', () => {
+  it('persists an eligible assignment and its reason, and permits manual reassignment', async () => {
+    const [job] = await db.repairs.list({ status: 'received' })
+    const device = await db.devices.get(job.deviceId)
+    const profile = { available: true, specializations: [device!.category], skills: ['inspection'], capacityMinutes: 480 }
+    await db.users.saveAllocationProfile('usr_tech_1', profile)
+    await db.users.saveAllocationProfile('usr_tech_2', { ...profile, available: false })
+    await expect(db.repairs.autoAssign(job.id, 'usr_cashier', 45, ['inspection'])).rejects.toThrow(/cannot assign/)
+    await db.repairs.autoAssign(job.id, 'usr_manager', 45, ['inspection'])
+    expect(await db.repairs.get(job.id)).toMatchObject({ technicianId: 'usr_tech_1', estimatedMinutes: 45 })
+    expect((await db.repairs.history(job.id)).at(-1)?.note).toContain('Projected workload')
+    await db.repairs.assignTechnician(job.id, 'usr_tech_2', 'usr_manager')
+    expect((await db.repairs.get(job.id))?.technicianId).toBe('usr_tech_2')
+  })
+
+  it('leaves an unassignable repair and its history untouched', async () => {
+    const [job] = await db.repairs.list({ status: 'received' })
+    const history = await db.repairs.history(job.id)
+    await expect(db.repairs.autoAssign(job.id, 'usr_manager', 90, ['soldering'])).rejects.toThrow(/No available technician/)
+    expect(await db.repairs.get(job.id)).toEqual(job)
+    expect(await db.repairs.history(job.id)).toEqual(history)
+  })
+})
+
 // ---------------------------------------------------------------------------
 // Customers (§13, §20)
 // ---------------------------------------------------------------------------

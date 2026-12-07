@@ -37,6 +37,33 @@ describe('checkout', () => {
     expect(sale.cashierId).toBe('usr_cashier')
   })
 
+  it('refuses to sell another branch’s stock', async () => {
+    const before = await stockOf('prd_chr_65w_001')
+    await expect(checkout({ branchId: 'br_kandy' })).rejects.toThrow(/sale branch/i)
+    expect(await stockOf('prd_chr_65w_001')).toBe(before)
+  })
+
+  it('combines repeated lines before validating and decrementing stock', async () => {
+    const productId = 'prd_chr_65w_001'
+    const before = await stockOf(productId)
+    const sale = await checkout({ lines: [{ productId, quantity: 1 }, { productId, quantity: 2 }] })
+    expect(sale.items.map((item) => item.quantity)).toEqual([3])
+    expect(await stockOf(productId)).toBe(before - 3)
+    await expect(checkout({ lines: [{ productId, quantity: before - 3 }, { productId, quantity: 1 }] }))
+      .rejects.toThrow(/insufficient stock/i)
+  })
+
+  it('sells and refunds a service without moving stock', async () => {
+    const service = await db.products.findBySku('SRV-THM-005', 'br_colombo')
+    expect(service).toBeDefined()
+    const productId = service!.id
+    const before = await db.movements.forProduct(productId)
+    const sale = await checkout({ lines: [{ productId, quantity: 1 }] })
+    await db.sales.refund(sale.id, { reason: 'Cancelled service', approvedBy: 'usr_manager' })
+    expect(await db.movements.forProduct(productId)).toEqual(before)
+    expect(await stockOf(productId)).toBe(0)
+  })
+
   it('numbers receipts sequentially per branch', async () => {
     const a = await checkout()
     const b = await checkout()
@@ -273,8 +300,11 @@ describe('refunds (§16, §28.6, §28.18)', () => {
   it('allows two partial refunds that together equal the amount paid', async () => {
     const sale = await checkout({ lines: [{ productId: 'prd_chr_65w_001', quantity: 2 }] })
     const half = Math.floor(sale.amountPaid / 2)
+    const afterSale = await stockOf('prd_chr_65w_001')
     await db.sales.refund(sale.id, { amount: half, reason: 'partial', approvedBy: 'usr_manager' })
+    expect(await stockOf('prd_chr_65w_001')).toBe(afterSale)
     await db.sales.refund(sale.id, { amount: sale.amountPaid - half, reason: 'rest', approvedBy: 'usr_manager' })
+    expect(await stockOf('prd_chr_65w_001')).toBe(afterSale + 2)
     const refunds = await db.refunds.forSale(sale.id)
     expect(refunds).toHaveLength(2)
     expect(refunds.reduce((s, r) => s + r.amount, 0)).toBe(sale.amountPaid)
@@ -283,6 +313,14 @@ describe('refunds (§16, §28.6, §28.18)', () => {
   it('requires a reason', async () => {
     const sale = await checkout()
     await expect(db.sales.refund(sale.id, { reason: '   ', approvedBy: 'usr_manager' })).rejects.toThrow(/reason/i)
+  })
+
+  it('never restores goods twice when both partial refunds request a stock return', async () => {
+    const sale = await checkout()
+    const afterSale = await stockOf('prd_chr_65w_001')
+    await db.sales.refund(sale.id, { amount: 1, reason: 'Goods returned', approvedBy: 'usr_manager', restoreStock: true })
+    await db.sales.refund(sale.id, { reason: 'Balance', approvedBy: 'usr_manager', restoreStock: true })
+    expect(await stockOf('prd_chr_65w_001')).toBe(afterSale + 1)
   })
 
   it('throws on an unknown sale', async () => {
@@ -301,7 +339,9 @@ describe('refunds (§16, §28.6, §28.18)', () => {
 describe('sales.list', () => {
   it('filters by branch and cashier', async () => {
     await checkout()
-    await checkout({ branchId: 'br_kandy', cashierId: 'usr_tech_3' })
+    const source = (await db.products.get('prd_chr_65w_001'))!
+    const stock = await db.products.create({ ...source, branchId: 'br_kandy', stockOnHand: 2 })
+    await checkout({ branchId: 'br_kandy', cashierId: 'usr_tech_3', lines: [{ productId: stock.id, quantity: 1 }] })
     expect(await db.sales.list({ branchId: 'br_colombo' })).toHaveLength(1)
     expect(await db.sales.list({ cashierId: 'usr_tech_3' })).toHaveLength(1)
   })

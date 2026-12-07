@@ -17,7 +17,7 @@ const METHOD_LABEL: Record<string, string> = {
  * A refund writes a new record against the original sale; it never edits or
  * deletes the sale itself (§28.18), so the day's takings stay reconstructable.
  */
-export function SalesPage({ branchId, actorId }: { branchId: string; actorId: string }) {
+export function SalesPage({ branchId, actorId, canRefund }: { branchId: string; actorId: string; canRefund: boolean }) {
   const { db, bump } = useDb()
   const { data, loading } = useQuery(
     async (d) => ({
@@ -31,7 +31,7 @@ export function SalesPage({ branchId, actorId }: { branchId: string; actorId: st
   const [refunding, setRefunding] = useState(false)
   const [amount, setAmount] = useState('')
   const [reason, setReason] = useState('')
-  const [restoreStock, setRestoreStock] = useState(true)
+  const [restoreStock, setRestoreStock] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -53,12 +53,12 @@ export function SalesPage({ branchId, actorId }: { branchId: string; actorId: st
     setRefunding(false)
     setAmount('')
     setReason('')
-    setRestoreStock(true)
+    setRestoreStock(false)
     setError('')
   }
 
   const submitRefund = async () => {
-    if (!selected) return
+    if (!selected || !canRefund) return
     setBusy(true)
     setError('')
     try {
@@ -142,7 +142,7 @@ export function SalesPage({ branchId, actorId }: { branchId: string; actorId: st
           </div>
         </div>
 
-        <div className="form-actions">
+        {canRefund && <div className="form-actions">
           {refunding ? <>
             <label>Refund amount (Rs.)
               <div className="input"><input type="number" min="0" step="0.01" value={amount}
@@ -152,7 +152,7 @@ export function SalesPage({ branchId, actorId }: { branchId: string; actorId: st
             <label>Reason<div className="input"><input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Faulty, wrong item, customer changed mind…"/></div></label>
             <label className="checkbox-row">
               <input type="checkbox" checked={restoreStock} onChange={(e) => setRestoreStock(e.target.checked)}/>
-              <span>Return the goods to stock</span>
+              <span>Return all goods from this sale to stock once</span>
             </label>
             {error && <p className="danger-text" role="alert">{error}</p>}
             <div className="form-actions">
@@ -168,7 +168,7 @@ export function SalesPage({ branchId, actorId }: { branchId: string; actorId: st
           ) : (
             <p className="muted">Fully refunded.</p>
           )}
-        </div>
+        </div>}
       </>}
     </div>
   </div>

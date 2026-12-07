@@ -1,0 +1,29 @@
+.copilot-launch { position: fixed; z-index: 30; right: 1rem; bottom: 1rem; }
+.copilot.app {
+  position: fixed; z-index: 35; right: 1rem; bottom: 1rem; display: flex; flex-direction: column;
+  width: min(35rem, calc(100vw - 2rem)); height: min(45rem, calc(100dvh - 2rem)); min-height: 0;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 1rem;
+  box-shadow: 0 12px 42px #16182939; overflow: hidden;
+}
+.copilot.app.copilot-wide { inset: 1rem; width: auto; height: auto; }
+.copilot-header, .copilot-toolbar, .copilot-input { display: flex; gap: .5rem; align-items: center; padding: .75rem; border-bottom: 1px solid var(--border); }
+.copilot-header { justify-content: space-between; background: var(--surface2); }
+.copilot-header strong, .copilot-header div, .copilot-prompts { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.copilot-toolbar { flex-wrap: wrap; }
+.copilot-header button, .copilot-history button, .copilot-message > button { border: 1px solid var(--border); padding: .35rem .5rem; border-radius: .5rem; }
+.copilot-history { display: grid; gap: .35rem; max-height: 28%; overflow: auto; padding: .75rem; background: var(--surface2); }
+.copilot-history input { display: block; width: 100%; }
+.copilot-stream { flex: 1; min-height: 0; overflow: auto; padding: .8rem; }
+.copilot-stream > *, .copilot-data { margin-bottom: .6rem; }
+.copilot-message, .copilot-data { padding: .6rem; border-radius: .6rem; border: 1px solid var(--border); overflow-wrap: anywhere; }
+.copilot-message.user { margin-left: 1.5rem; background: var(--surface2); }
+.copilot-message p { white-space: pre-wrap; margin-block: .25rem; }
+.copilot-data .btn { margin: .2rem; }
+.copilot-prompts .btn { white-space: normal; height: auto; min-height: 2.2rem; }
+.copilot-input { border-top: 1px solid var(--border); border-bottom: 0; }
+.copilot-input textarea { flex: 1; min-width: 0; color: inherit; border: 1px solid var(--border); padding: .35rem; border-radius: .5rem; }
+.copilot-error { padding: .5rem .75rem; color: #c33c60; }
+@media (max-width: 480px) {
+  .copilot.app, .copilot.app.copilot-wide { inset: 0; width: 100%; height: 100dvh; border-radius: 0; }
+  .copilot-header, .copilot-toolbar, .copilot-input { padding: .5rem; }
+}

@@ -1,4 +1,5 @@
 import Dexie, { type Table } from 'dexie'
+import { rankTechnicians } from '../domain/allocation'
 import type {
   Branch,
   CashSession,
@@ -226,6 +227,19 @@ export function createDb(name: string = DB_NAME): Db {
         suppliers: 'id, name, phone, createdAt',
         purchaseOrders: 'id, poNumber, supplierId, branchId, status, createdAt',
       })
+      this.version(12).stores({}).upgrade(async (transaction) => {
+        const branchId = 'br_colombo'
+        await transaction.table('products').where('branchId').equals('colombo').modify({ branchId })
+        await transaction.table('movements').filter((movement) => movement.branchId === 'colombo').modify({ branchId })
+        await transaction.table('batches').toCollection().modify((batch: ImportBatchT) => {
+          for (const entry of batch.overwritten) {
+            const before = entry.before
+            if (before && typeof before === 'object' && 'branchId' in before && before.branchId === 'colombo') {
+              before.branchId = branchId
+            }
+          }
+        })
+      })
     }
   }
 
@@ -352,8 +366,7 @@ export function createDb(name: string = DB_NAME): Db {
    * Derived here on every read rather than stored, so it can never drift out of
    * agreement with the payments it comes from.
    */
-  async function withBalance(invoice: Invoice): Promise<InvoiceWithBalance> {
-    const rows = await raw.payments.where('invoiceId').equals(invoice.id).toArray()
+  function invoiceWithPayments(invoice: Invoice, rows: Payment[]): InvoiceWithBalance {
     const due = balanceDue(invoice.total, rows)
     return {
       ...invoice,
@@ -362,6 +375,10 @@ export function createDb(name: string = DB_NAME): Db {
         .filter((pay) => pay.status === 'paid')
         .reduce((sum, pay) => sum + pay.amount, 0),
     }
+  }
+
+  async function withBalance(invoice: Invoice): Promise<InvoiceWithBalance> {
+    return invoiceWithPayments(invoice, await raw.payments.where('invoiceId').equals(invoice.id).toArray())
   }
 
   /** Recomputes and stores an invoice's status from its payments. */
@@ -633,6 +650,21 @@ export function createDb(name: string = DB_NAME): Db {
       list: () => raw.users.toArray(),
       get: (id) => raw.users.get(id),
       byRole: (role) => raw.users.where('role').equals(role).toArray(),
+      async saveAllocationProfile(id, profile) {
+        if (!Number.isSafeInteger(profile.capacityMinutes) || profile.capacityMinutes < 1 || profile.capacityMinutes > 1440) {
+          throw new Error('Enter a daily capacity from 1 to 1440 minutes.')
+        }
+        const user = await raw.users.get(id)
+        if (!user?.active || user.role !== 'technician') throw new Error('An active technician account is required.')
+        await raw.users.update(id, {
+          allocation: {
+            available: profile.available,
+            capacityMinutes: profile.capacityMinutes,
+            specializations: [...new Set(profile.specializations.map((name) => name.trim().toLowerCase()).filter(Boolean))],
+            skills: [...new Set(profile.skills.map((name) => name.trim().toLowerCase()).filter(Boolean))],
+          },
+        })
+      },
       async technicians(branchId) {
         const all = await raw.users.where('role').equals('technician').toArray()
         return all.filter(
@@ -798,6 +830,45 @@ export function createDb(name: string = DB_NAME): Db {
         })
       },
 
+      async autoAssign(id, actorId, minutes, skills) {
+        return raw.transaction('rw', [raw.repairs, raw.repairHistory, raw.users, raw.devices], async () => {
+          const job = await raw.repairs.get(id)
+          if (!job) throw new Error('Repair not found.')
+          const actor = await raw.users.get(actorId)
+          if (!actor?.active || (actor.role !== 'admin' && (actor.role !== 'manager' || actor.branchId !== job.branchId))) {
+            throw new Error('You cannot assign this repair.')
+          }
+          if (job.technicianId) throw new Error('This repair already has a technician. Use manual reassignment.')
+          if (['completed', 'ready_for_collection', 'delivered', 'cancelled'].includes(job.status)) {
+            throw new Error('Only active repairs can be assigned automatically.')
+          }
+          const device = await raw.devices.get(job.deviceId)
+          if (!device) throw new Error('The repair device is missing.')
+          const open = (await raw.repairs.where('branchId').equals(job.branchId).toArray())
+            .filter((repair) => !['completed', 'ready_for_collection', 'delivered', 'cancelled'].includes(repair.status))
+          const candidates = (await repository.users.technicians(job.branchId)).flatMap((user) => {
+            if (!user.allocation) return []
+            return [{
+              id: user.id,
+              ...user.allocation,
+              remainingMinutes: open.filter((repair) => repair.technicianId === user.id)
+                .reduce((sum, repair) => sum + (repair.estimatedMinutes ?? 60), 0),
+            }]
+          })
+          const [selected] = rankTechnicians(candidates, {
+            category: device.category, minutes, skills: skills.map((skill) => skill.trim().toLowerCase()).filter(Boolean),
+          })
+          if (!selected) throw new Error('No available technician has the required specialization, skills and capacity.')
+          const updated = { ...job, technicianId: selected.id, estimatedMinutes: minutes, updatedAt: nowIso() }
+          await raw.repairs.put(updated)
+          await raw.repairHistory.add({
+            id: newId('rsh'), repairId: id, from: job.status, to: job.status, byUserId: actorId,
+            at: updated.updatedAt, seq: await nextHistorySeq(id),
+            note: `Automatically assigned to ${selected.id} after matching availability, ${device.category} specialization and required skills. Projected workload: ${selected.projected}/${selected.capacity} minutes including this ${minutes}-minute repair.`,
+          })
+          return updated
+        })
+      },
       async assignTechnician(id: string, technicianId: string, actorId: string): Promise<RepairJob> {
         const tech = await raw.users.get(technicianId)
         if (!tech) throw new Error(`No technician ${technicianId}`)
@@ -806,6 +877,9 @@ export function createDb(name: string = DB_NAME): Db {
         return raw.transaction('rw', raw.repairs, raw.repairHistory, async () => {
           const job = await raw.repairs.get(id)
           if (!job) throw new Error(`No repair ${id}`)
+          if (!tech.active || (tech.branchId !== job.branchId && tech.branchId !== 'all')) {
+            throw new Error('Choose an active technician from this branch.')
+          }
           const now = nowIso()
           const updated: RepairJob = { ...job, technicianId, updatedAt: now }
           await raw.repairs.put(updated)
@@ -1019,11 +1093,15 @@ export function createDb(name: string = DB_NAME): Db {
 
       async checkout(input: CheckoutInput): Promise<Sale> {
         if (!input.lines.length) throw new Error('Add at least one product to the cart.')
+        const quantities = new Map<string, number>()
         for (const line of input.lines) {
-          if (!Number.isInteger(line.quantity) || line.quantity <= 0) {
+          const quantity = (quantities.get(line.productId) ?? 0) + line.quantity
+          if (!Number.isSafeInteger(line.quantity) || line.quantity <= 0 || !Number.isSafeInteger(quantity)) {
             throw new Error('Every line needs a positive whole-number quantity.')
           }
+          quantities.set(line.productId, quantity)
         }
+        const lines = Array.from(quantities, ([productId, quantity]) => ({ productId, quantity }))
 
         // §28.16 — a retried checkout must not create a second sale. Checked
         // outside the transaction for the fast path and again inside it, so
@@ -1044,19 +1122,21 @@ export function createDb(name: string = DB_NAME): Db {
           const customer = input.customerId ? await raw.customers.get(input.customerId) : undefined
           if (input.customerId && !customer) throw new Error(`Unknown customer ${input.customerId}`)
 
-          const ids = input.lines.map((line) => line.productId)
+          const ids = lines.map((line) => line.productId)
           const products = await raw.products.where('id').anyOf(ids).toArray()
           const byId = new Map(products.map((pr) => [pr.id, pr]))
           for (const id of ids) {
             if (!byId.has(id)) throw new Error(`Unknown product ${id}`)
+            if (byId.get(id)!.branchId !== input.branchId) throw new Error('Every product must belong to the sale branch.')
           }
+          const stockLines = lines.filter((line) => !byId.get(line.productId)!.isService)
 
           // §28.1 / §28.3 — sell from what is AVAILABLE, not merely what is on
           // the shelf, or stock reserved for a repair could be sold twice.
           const availability: Record<string, number> = {}
           for (const [id, pr] of byId) availability[id] = pr.stockOnHand - pr.reserved
           const failures = checkStockAvailability(
-            input.lines.map((line) => ({
+            stockLines.map((line) => ({
               productId: line.productId,
               productName: byId.get(line.productId)!.name,
               quantity: line.quantity,
@@ -1070,7 +1150,7 @@ export function createDb(name: string = DB_NAME): Db {
             throw new Error(`Insufficient stock: ${detail}`)
           }
 
-          const items: SaleItem[] = input.lines.map((line) => {
+          const items: SaleItem[] = lines.map((line) => {
             const pr = byId.get(line.productId)!
             return {
               id: newId('sli'),
@@ -1080,6 +1160,7 @@ export function createDb(name: string = DB_NAME): Db {
               unitPrice: pr.priceCents,
               unitCost: pr.costCents,
               lineTotal: pr.priceCents * line.quantity,
+              ...(pr.isService && { isService: true }),
             }
           })
 
@@ -1111,7 +1192,7 @@ export function createDb(name: string = DB_NAME): Db {
           }
 
           // §28.2 — every stock change names the transaction that caused it.
-          for (const line of input.lines) {
+          for (const line of stockLines) {
             const pr = byId.get(line.productId)!
             const before = pr.stockOnHand
             const after = before - line.quantity
@@ -1151,7 +1232,7 @@ export function createDb(name: string = DB_NAME): Db {
           const alreadyRefunded = prior.reduce((sum, r) => sum + r.amount, 0)
           const refundable = Math.max(0, sale.amountPaid - alreadyRefunded)
           const amount = input.amount ?? refundable
-          if (amount <= 0) throw new Error('Enter a refund amount greater than zero.')
+          if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('Enter a refund amount greater than zero in whole minor units.')
           if (amount > refundable) {
             throw new Error(
               `Cannot refund Rs. ${(amount / 100).toFixed(2)} — only Rs. ${(refundable / 100).toFixed(2)} remains on this sale.`,
@@ -1169,8 +1250,14 @@ export function createDb(name: string = DB_NAME): Db {
             createdAt: now,
           }
 
-          if (input.restoreStock !== false) {
+          const returnedRefs = new Set(prior.map((entry) => entry.id))
+          const priorReturns = prior.length ? await raw.movements.where('productId')
+            .anyOf(sale.items.map((item) => item.productId))
+            .filter((movement) => returnedRefs.has(movement.refId)).count() : 0
+          const restoreStock = priorReturns === 0 && (input.restoreStock ?? amount === refundable)
+          if (restoreStock) {
             for (const item of sale.items) {
+              if (item.isService) continue
               const pr = await raw.products.get(item.productId)
               if (!pr) continue
               const before = pr.stockOnHand
@@ -1204,7 +1291,7 @@ export function createDb(name: string = DB_NAME): Db {
             action: 'sale.refunded',
             targetType: 'sale',
             targetId: saleId,
-            detail: `Refunded Rs. ${(amount / 100).toFixed(2)}${input.restoreStock ? ', stock restored' : ', stock kept'}. Reason: ${input.reason}`,
+            detail: `Refunded Rs. ${(amount / 100).toFixed(2)}${restoreStock && sale.items.some((item) => !item.isService) ? ', stock restored' : ', stock kept'}. Reason: ${input.reason}`,
             branchId: sale.branchId,
             at: nowIso(),
           })
@@ -1408,12 +1495,25 @@ export function createDb(name: string = DB_NAME): Db {
 
     invoices: {
       async list(filter: { branchId?: string; customerId?: string; status?: InvoiceStatus } = {}) {
-        let rows = await raw.invoices.toArray()
-        if (filter.branchId) rows = rows.filter((i) => i.branchId === filter.branchId)
-        if (filter.customerId) rows = rows.filter((i) => i.customerId === filter.customerId)
-        if (filter.status) rows = rows.filter((i) => i.status === filter.status)
-        rows.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
-        return Promise.all(rows.map(withBalance))
+        return raw.transaction('r', [raw.invoices, raw.payments], async () => {
+          const source = filter.customerId
+            ? raw.invoices.where('customerId').equals(filter.customerId)
+            : filter.branchId
+              ? raw.invoices.where('branchId').equals(filter.branchId)
+              : raw.invoices.toCollection()
+          const rows = await source.filter((invoice) =>
+            (!filter.branchId || invoice.branchId === filter.branchId) &&
+            (!filter.status || invoice.status === filter.status)).toArray()
+          if (rows.length === 0) return []
+          const paymentsByInvoice = new Map<string, Payment[]>()
+          for (const payment of await raw.payments.where('invoiceId').anyOf(rows.map((invoice) => invoice.id)).toArray()) {
+            const payments = paymentsByInvoice.get(payment.invoiceId) ?? []
+            payments.push(payment)
+            paymentsByInvoice.set(payment.invoiceId, payments)
+          }
+          return rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+            .map((invoice) => invoiceWithPayments(invoice, paymentsByInvoice.get(invoice.id) ?? []))
+        })
       },
 
       async get(id: string): Promise<InvoiceWithBalance | undefined> {

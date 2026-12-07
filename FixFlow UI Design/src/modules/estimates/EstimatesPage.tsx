@@ -66,9 +66,9 @@ export function EstimatesPage({ branchId, actorId, canDecide, canSend, customerS
 
   const { data, loading } = useQuery(
     async (d) => ({
-      estimates: await d.estimates.list(
+      estimates: (await d.estimates.list(
         customerScope ? { customerId: customerScope } : { branchId },
-      ),
+      )).filter((estimate) => !customerScope || estimate.status !== 'draft'),
       repairs: await d.repairs.list(customerScope ? { customerId: customerScope } : { branchId }),
     }),
     [branchId, customerScope],
@@ -158,7 +158,7 @@ export function EstimatesPage({ branchId, actorId, canDecide, canSend, customerS
       () =>
         db.estimates.decide(e.id, {
           decision,
-          method,
+          method: customerScope ? 'portal' : method,
           recordedBy: actorId,
           note: note.trim(),
         }),
@@ -348,7 +348,7 @@ export function EstimatesPage({ branchId, actorId, canDecide, canSend, customerS
 
               {selected.status === 'sent' && canDecide && (
                 <>
-                  <label className="checkbox-row">
+                  {!customerScope && <label className="checkbox-row">
                     How did the customer respond?
                     <select value={method} onChange={(e) => setMethod(e.target.value as CustomerApproval['method'])}>
                       {METHODS.map(([value, label]) => (
@@ -357,7 +357,7 @@ export function EstimatesPage({ branchId, actorId, canDecide, canSend, customerS
                         </option>
                       ))}
                     </select>
-                  </label>
+                  </label>}
                   <label>
                     Note
                     <textarea

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { RepairAllocation, TechnicianAvailability } from "./modules/repairs/TechnicianAllocation";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon, type IconName } from "./components/Icon";
 import { ProductsPage } from "./modules/products/ProductsPage";
 import { CashRegisterPage } from "./modules/pos/CashRegisterPage";
@@ -17,12 +18,12 @@ import { permissionForPage } from "./domain/pageAccess";
 import { deriveNotifications } from "./modules/notifications/derive";
 import { toCsv } from "./csv/pipeline";
 import { downloadText, stamp } from "./lib/download";
-import { LOGIN_HASH, buildHash, readHash, writeHash } from "./app/routes";
+import { LOGIN_HASH, buildHash, readHash, slugify, writeHash } from "./app/routes";
 import { useDb, useQuery } from "./db/store";
 import { computeDocument } from "./domain/calculations";
 import { formatLKR, formatLKRCompact } from "./lib/format";
 import { nextRepairStatuses, mayPerformRepairTransition } from "./domain/workflows";
-import { computeDashboardFigures, computeMoneyFigures, computeSeries, countOverdueRepairs, availableUnits, type DashboardFigures, type MoneyFigures, type SeriesPoint } from "./modules/dashboard/figures";
+import { collectRepairReceipts, computeDashboardFigures, computeMoneyFigures, computeSeries, countOverdueRepairs, availableUnits, type DashboardFigures, type MoneyFigures, type SeriesPoint } from "./modules/dashboard/figures";
 import { inspectionPlan, suggestDiagnosis, type DiagnosisResult } from "./modules/diagnosis/engine";
 import type { RepairJob, RepairStatus, Sale , RepairPartUsage } from "./domain/types";
 import type { Product } from "./db/schema";
@@ -84,6 +85,28 @@ const roleNav: Record<Role, ReadonlyArray<{ label: string; items: ReadonlyArray<
   ],
 };
 
+const implementedPages = new Set([
+  "Dashboard", "Repairs", "My Repairs", "Repair Board", "New Repair", "Repair Details",
+  "My Repair Details", "POS", "Inventory", "Products", "AI Diagnosis", "Diagnosis",
+  "Cash Register", "Sales", "Refunds", "Estimates", "Invoices", "Receivables", "Payments",
+  "Stock Adjustments", "Customers", "Expenses", "Reports", "Finance", "Warranty",
+  "Warranty Claims", "Audit Log", "Suppliers", "Purchase Orders", "Notifications", "Profile",
+]);
+
+const customerPages = new Set([
+  "Dashboard", "My Repairs", "My Repair Details", "Estimates", "Invoices", "Payments",
+  "Notifications", "Profile",
+]);
+
+function canOpenPage(user: User, page: string): boolean {
+  if (!implementedPages.has(page)) return false;
+  if (user.role === "Customer") return Boolean(user.customerId && customerPages.has(page));
+  const permission = page === "Repair Details" && user.role === "Technician"
+    ? "repair.view_assigned"
+    : permissionForPage(page);
+  return !permission || can(toDomainRole(user.role), permission);
+}
+
 
 function Button({ children, kind = "primary", icon, onClick, disabled }: { children: React.ReactNode; kind?: "primary" | "secondary" | "ghost"; icon?: IconName; onClick?: () => void; disabled?: boolean }) {
   return <button className={`btn ${kind}`} onClick={onClick} disabled={disabled} aria-disabled={disabled || undefined}>{icon && <Icon name={icon} size={16} />}<span>{children}</span></button>;
@@ -107,7 +130,9 @@ function App() {
   const [user, setUser] = useState<User | null>(() => {
     try {
       const stored = localStorage.getItem("fixflow-session");
-      return stored ? JSON.parse(stored) as User : null;
+      if (!stored) return null;
+      const session = JSON.parse(stored) as Partial<User> | null;
+      return Object.values(demoUsers).find((account) => account.id === session?.id && account.role === session.role) ?? null;
     } catch {
       return null;
     }
@@ -121,55 +146,34 @@ function App() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [cart, setCart] = useState<Record<string, number>>({});
-  const [analyzed, setAnalyzed] = useState(false);
 
-  const currentNav = user ? roleNav[user.role] : [];
-  /**
-   * §5, §10 — the page gate.
-   *
-   * Hiding the nav item is not access control; it only removes the link. A page
-   * can still be reached by a dashboard card, the search palette, or a stale
-   * bookmark. This is what actually decides, and it is evaluated on every
-   * render rather than once at navigation, so a role change takes effect
-   * immediately rather than after a reload.
-   */
-  const navPages = useMemo(() => currentNav.flatMap((group) => group.items.map(([label]) => label)), [currentNav]);
+  const [selectedBranch, setSelectedBranch] = useState("");
+  const currentNav = user ? roleNav[user.role].map(({ label, items }) => ({
+    label,
+    items: items.filter(([page]) => canOpenPage(user, page)),
+  })).filter(({ items }) => items.length > 0) : [];
+  const navPages = currentNav.flatMap((group) => group.items.map(([label]) => label));
   const pagePermission = permissionForPage(page);
-  /**
-   * §5, §10, §20 — the page gate.
-   *
-   * Hiding the nav item is not access control; it only removes the link. A page
-   * can still be reached by a dashboard card, the search palette, or a stale
-   * bookmark. This is what actually decides, and it is evaluated on every
-   * render rather than once at navigation, so a role change takes effect
-   * immediately rather than after a reload.
-   *
-   * Staff are gated by permission. A customer is a different case entirely:
-   * they hold no staff permission at all, so asking the permission map about
-   * them would refuse every page in their own portal. Their authorization is
-   * the scope instead — the screens they can reach filter themselves to
-   * `customerScope`, and a record they do not own is never loaded. Being in
-   * their nav is therefore the test, and the scoping is the control.
-   */
-  const pageAllowed = !user
-    ? false
-    : user.role === "Customer"
-      ? navPages.includes(page) || page === "My Repair Details" || page === "Profile"
-      : (!pagePermission || can(toDomainRole(user.role), pagePermission));
+  const pageAllowed = Boolean(user && canOpenPage(user, page));
   const extraPages = user?.role === "Admin" || user?.role === "Manager" ? ["Repair Details", "New Repair", "Profile"] : user?.role === "Technician" ? ["Repair Details", "Profile"] : user?.role === "Customer" ? ["My Repair Details", "Profile"] : ["Profile"];
-  const allowedPages = [...navPages, ...extraPages];
+  const allowedPages = [...navPages, ...extraPages].filter((target) => user && canOpenPage(user, target));
   // §6 — every figure on these screens derives from saved records.
   const { data: repairData, loading: repairsLoading, error: repairsError } = useQuery(
     async (d) => ({
+      branches: await d.branches.list(),
       jobs: await d.repairs.list(),
       users: await d.users.list(),
       sales: await d.sales.list(),
       products: await d.products.list(),
       invoices: await d.invoices.list(),
+      payments: await d.payments.list(),
       expenses: await d.expenses.list(),
     }),
     [],
   );
+  const operatingBranches = repairData?.branches.filter((branch) => branch.active) ?? [];
+  const activeBranch = operatingBranches.find((branch) => branch.id === selectedBranch) ?? operatingBranches[0];
+  const operationUser = user?.role === "Admin" && activeBranch ? { ...user, branchId: activeBranch.id, branch: activeBranch.name } : user;
   /** Scoped to what this role may see, so no figure leaks another branch. */
   const scopedJobs = useMemo<RepairJob[]>(() => {
     if (!user || !repairData) return [];
@@ -204,36 +208,44 @@ function App() {
   /** §6 — every dashboard figure derives from saved records. */
   const scopedSales = useMemo<Sale[]>(() => {
     const all = repairData?.sales ?? [];
+    if (user?.role === "Customer" || user?.role === "Technician") return [];
     const branchId = user?.role === "Admin" ? "" : user?.branchId ?? "";
     return branchId ? all.filter((sale) => sale.branchId === branchId) : all;
   }, [repairData, user]);
   const scopedProducts = useMemo<Product[]>(() => {
     const all = repairData?.products ?? [];
+    if (user?.role === "Customer") return [];
     const branchId = user?.role === "Admin" ? "" : user?.branchId ?? "";
     return branchId ? all.filter((product) => product.branchId === branchId) : all;
   }, [repairData, user]);
   const scopedInvoices = useMemo(() => {
     const all = repairData?.invoices ?? [];
+    if (user?.role === "Customer") return all.filter((invoice) => invoice.customerId === user.customerId);
     const branchId = user?.role === "Admin" ? "" : user?.branchId ?? "";
     return branchId ? all.filter((invoice) => invoice.branchId === branchId) : all;
   }, [repairData, user]);
   const scopedExpenses = useMemo(() => {
     const all = repairData?.expenses ?? [];
+    if (user?.role !== "Admin") return [];
     const branchId = user?.role === "Admin" ? "" : user?.branchId ?? "";
     return branchId ? all.filter((expense) => expense.branchId === branchId) : all;
   }, [repairData, user]);
+  const repairReceipts = useMemo(
+    () => user?.role === "Admin" ? collectRepairReceipts(scopedInvoices, repairData?.payments ?? []) : [],
+    [scopedInvoices, repairData, user],
+  );
   /** §1 — money tiles and the chart series, all from saved records. */
   const money = useMemo(
-    () => computeMoneyFigures({ sales: scopedSales, invoices: scopedInvoices, expenses: scopedExpenses }),
-    [scopedSales, scopedInvoices, scopedExpenses],
+    () => computeMoneyFigures({ sales: scopedSales, repairReceipts, expenses: scopedExpenses }),
+    [scopedSales, repairReceipts, scopedExpenses],
   );
   const weekSeries = useMemo(
-    () => computeSeries({ sales: scopedSales, invoices: scopedInvoices, expenses: scopedExpenses }, "day", 7),
-    [scopedSales, scopedInvoices, scopedExpenses],
+    () => computeSeries({ sales: scopedSales, repairReceipts, expenses: scopedExpenses }, "day", 7),
+    [scopedSales, repairReceipts, scopedExpenses],
   );
   const monthSeries = useMemo(
-    () => computeSeries({ sales: scopedSales, invoices: scopedInvoices, expenses: scopedExpenses }, "month", 6),
-    [scopedSales, scopedInvoices, scopedExpenses],
+    () => computeSeries({ sales: scopedSales, repairReceipts, expenses: scopedExpenses }, "month", 6),
+    [scopedSales, repairReceipts, scopedExpenses],
   );
   const overdueRepairs = useMemo(() => countOverdueRepairs(scopedJobs), [scopedJobs]);
   /**
@@ -298,6 +310,8 @@ function App() {
   const logout = () => {
     localStorage.removeItem("fixflow-session");
     setUser(null);
+    setCart({});
+    setSearchOpen(false);
     setPage("Dashboard");
     setProfileOpen(false);
     writeHash(LOGIN_HASH, true);
@@ -317,12 +331,17 @@ function App() {
         return;
       }
       const target = readHash();
-      if (target && target.role !== "login" && [...allowedPages, "Dashboard"].includes(target.page)) {
-        if (target.page !== page) setPage(target.page);
-        if (target.param !== param) setParam(target.param);
+      const targetPage = target?.role === user.role.toLowerCase()
+        ? allowedPages.find((candidate) => slugify(candidate) === slugify(target.page))
+        : undefined;
+      if (target && targetPage) {
+        setPage(targetPage);
+        setParam(target.param);
         return;
       }
-      writeHash(routeFor(page), true);
+      setPage("Dashboard");
+      setParam("");
+      writeHash(routeFor("Dashboard"), true);
     };
     guardHashRoute();
     window.addEventListener("hashchange", guardHashRoute);
@@ -344,7 +363,7 @@ function App() {
     return () => window.removeEventListener("keydown", handleShortcut);
   }, []);
 
-  if (!user) return <Login dark={dark} setDark={setDark} onLogin={login}/>;
+  if (!user || !operationUser) return <Login dark={dark} setDark={setDark} onLogin={login}/>;
 
   const title = page === "Dashboard" ? (user.role === "Customer" ? `Welcome back, ${user.name.split(" ")[0]}` : `Good morning, ${user.name.split(" ")[0]}`) : page;
   const canCreateRepair = user.role === "Admin" || user.role === "Manager";
@@ -357,7 +376,7 @@ function App() {
         <div className="brand" onClick={() => navigate("Dashboard")}>
           <div className="logo"><Icon name="tool" size={19}/></div>
           {!collapsed && <div><strong>FixFlow</strong><small>{isCustomer ? "Customer portal" : "Repair management"}</small></div>}
-          <button className="mobile-close" onClick={() => setMobileNav(false)}><Icon name="close"/></button>
+          <button className="mobile-close" aria-label="Close navigation" onClick={(event) => { event.stopPropagation(); setMobileNav(false); }}><Icon name="close"/></button>
         </div>
         <nav>
           {currentNav.map(group => (
@@ -366,7 +385,6 @@ function App() {
               {group.items.map(([label, icon]) => (
                 <button key={label} title={label} className={`nav-item ${page === label ? "active" : ""}`} onClick={() => navigate(label)}>
                   <Icon name={icon as IconName}/>{!collapsed && <span>{label}</span>}
-                  {!collapsed && label === "Notifications" && <i>4</i>}
                 </button>
               ))}
             </div>
@@ -377,18 +395,18 @@ function App() {
 
       <div className="shell">
         <header className="topbar">
-          <button className="icon-btn mobile-menu" onClick={() => setMobileNav(true)}><Icon name="menu"/></button>
-          <button className="global-search" onClick={() => setSearchOpen(true)}><Icon name="search"/><span>Search customers, repairs, invoices...</span><kbd>⌘ K</kbd></button>
+          <button className="icon-btn mobile-menu" aria-label="Open navigation" onClick={() => setMobileNav(true)}><Icon name="menu"/></button>
+          <button className="global-search" onClick={() => setSearchOpen(true)}><Icon name="search"/><span>Search repairs and actions...</span><kbd>⌘ K</kbd></button>
           <div className="top-actions">
-            {!isCustomer && <span className="branch-select" title="Signed-in branch"><span className="branch-icon"><Icon name="branch" size={15}/></span><span>{user.branch}</span></span>}
+            {user.role === "Admin" && activeBranch ? <select className="branch-select" aria-label="Operating branch" value={activeBranch.id} onChange={(event) => { setSelectedBranch(event.target.value); setCart({}); }}>{operatingBranches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select> : !isCustomer && <span className="branch-select" title="Signed-in branch"><span className="branch-icon"><Icon name="branch" size={15}/></span><span>{user.branch}</span></span>}
             <button className="icon-btn theme-toggle" onClick={() => setDark(!dark)} title="Switch theme"><Icon name={dark ? "sun" : "moon"}/></button>
-            <button className="icon-btn notification" onClick={() => navigate("Notifications")}><Icon name="bell"/><span/></button>
+            <button className="icon-btn notification" aria-label="Notifications" onClick={() => navigate("Notifications")}><Icon name="bell"/></button>
             <button className="profile" onClick={() => setProfileOpen(!profileOpen)}><div className="avatar">{initials}</div><div><strong>{user.name}</strong><small>{user.role}</small></div><Icon name="chevron" size={13}/></button>
-            {profileOpen && <div className="profile-menu"><div className="profile-menu-head"><div className="avatar">{initials}</div><div><strong>{user.name}</strong><span>{user.email}</span><small>{user.role} · {user.branch}</small></div></div><button onClick={() => navigate("Profile")}><Icon name="team"/>Profile</button>{["Admin", "Manager"].includes(user.role) && <button onClick={() => navigate(user.role === "Admin" ? "Settings" : "Branch Operations")}><Icon name="settings"/>Settings</button>}<button className="logout" onClick={logout}><Icon name="arrow"/>Logout</button></div>}
+            {profileOpen && <div className="profile-menu"><div className="profile-menu-head"><div className="avatar">{initials}</div><div><strong>{user.name}</strong><span>{user.email}</span><small>{user.role} · {user.branch}</small></div></div><button onClick={() => navigate("Profile")}><Icon name="team"/>Profile</button><button className="logout" onClick={logout}><Icon name="arrow"/>Logout</button></div>}
           </div>
         </header>
 
-        <main>
+        <main key={operationUser.branchId}>
           <div className="page-head">
             <div><div className="eyebrow">{page === "Dashboard" ? `${user.role} workspace · ${todayLabel}` : `Home  /  ${page}`}</div><h1>{title}</h1>{page === "Dashboard" && <p>{isCustomer ? "Track your repairs, approvals, payments and warranty in one place." : `Here's what's happening in your ${user.role === "Admin" ? "repair business" : "workspace"} today.`}</p>}</div>
             <div className="head-actions">
@@ -397,6 +415,8 @@ function App() {
             </div>
           </div>
 
+          {repairsError && <p className="danger-text" role="alert">{repairsError}</p>}
+          {repairsLoading && <p className="muted" role="status">Loading workspace records…</p>}
           {!pageAllowed && <Card>
             <h2>No access to this page</h2>
             <p className="danger-text" role="alert">{requirePermission(toDomainRole(user.role), pagePermission!).reason}</p>
@@ -407,43 +427,42 @@ function App() {
             </p>
             <Button kind="secondary" onClick={() => navigate("Dashboard")}>Back to the dashboard</Button>
           </Card>}
-          {pageAllowed && page === "Dashboard" && (user.role === "Admin" ? <Dashboard navigate={navigate} data={scopedRepairs} figures={figures} money={money} weekSeries={weekSeries} monthSeries={monthSeries} overdueRepairs={overdueRepairs} lowStock={lowStockItems} statusCounts={statusCounts} recentSales={recentSales}/> : <RoleDashboard user={user} data={scopedRepairs} jobs={scopedJobs} navigate={navigate} figures={figures} sales={scopedSales} lowStock={lowStockItems}/>)}
+          {pageAllowed && page === "Dashboard" && (user.role === "Admin" ? <Dashboard navigate={navigate} data={scopedRepairs} figures={figures} money={money} weekSeries={weekSeries} monthSeries={monthSeries} overdueRepairs={overdueRepairs} lowStock={lowStockItems} statusCounts={statusCounts} recentSales={recentSales}/> : <RoleDashboard user={user} outstanding={scopedInvoices.filter((invoice) => invoice.customerId === user.customerId && invoice.status !== "draft" && invoice.status !== "cancelled").reduce((sum, invoice) => sum + invoice.balanceDue, 0)} data={scopedRepairs} jobs={scopedJobs} navigate={navigate} figures={figures} sales={scopedSales} lowStock={lowStockItems}/>)}
           {pageAllowed && (page === "Repairs" || page === "My Repairs") && (isCustomer ? <CustomerRepairs data={scopedRepairs} navigate={navigate}/> : <Repairs navigate={navigate} data={scopedRepairs} technician={user.role === "Technician"}/>)}
-          {pageAllowed && page === "Repair Board" && <RepairBoard data={scopedRepairs}/>}
-          {pageAllowed && page === "New Repair" && <NewRepair navigate={navigate} actor={user}/>}
-          {pageAllowed && page === "Repair Details" && <RepairDetails jobNumber={param} technician={user.role === "Technician"} actor={user} navigate={navigate}/>}
+          {pageAllowed && page === "Repair Board" && <RepairBoard data={scopedRepairs} navigate={navigate}/>}
+          {pageAllowed && page === "New Repair" && <NewRepair key={operationUser.branchId} navigate={navigate} actor={operationUser}/>}
+          {pageAllowed && page === "Repair Details" && <RepairDetails key={param} jobNumber={param} technician={user.role === "Technician"} actor={user} navigate={navigate}/>}
           {pageAllowed && page === "My Repair Details" && <CustomerRepairDetails jobNumber={param} jobs={scopedJobs}/>}
-          {pageAllowed && page === "Estimates" && <EstimatesPage branchId={user.branchId} actorId={user.id} canDecide={user.role === "Admin" || user.role === "Manager"} canSend={user.role !== "Customer"} customerScope={user.role === "Customer" ? user.customerId : undefined}/>}
-          {pageAllowed && (page === "Invoices" || page === "Receivables" || page === "Payments") && <BillingPage branchId={user.branchId} actorId={user.id} canEdit={user.role !== "Customer"} customerScope={user.role === "Customer" ? user.customerId : undefined} mode={page === "Receivables" ? "receivables" : page === "Payments" ? "payments" : "invoices"}/>}
-          {pageAllowed && page === "Stock Adjustments" && <StockAdjustmentsPage branchId={user.branchId} actorId={user.id}/>}
-          {pageAllowed && page === "Customers" && <CustomersPage branchId={user.branchId} actorId={user.id}/>}
-          {pageAllowed && page === "Expenses" && <ExpensesPage branchId={user.branchId} actorId={user.id}/>}
-          {pageAllowed && (page === "Reports" || page === "Finance") && <ReportsPage branchId={user.branchId}/>}
-          {pageAllowed && (page === "Warranty" || page === "Warranty Claims") && <WarrantyPage branchId={user.branchId} actorId={user.id}/>}
-          {pageAllowed && page === "Audit Log" && <AuditLogPage branchId={user.branchId} canSeeAll={user.role === "Admin"}/>}
-          {pageAllowed && (page === "Suppliers" || page === "Purchase Orders") && <PurchasingPage branchId={user.branchId} actorId={user.id}/>}
-          {pageAllowed && page === "Cash Register" && <CashRegisterPage branchId={user.branchId} cashierId={user.id}/>}
-          {pageAllowed && (page === "Sales" || page === "Refunds") && <SalesPage branchId={user.branchId} actorId={user.id}/>}
-          {pageAllowed && page === "POS" && <POS cart={cart} setCart={setCart} actor={user}/>}
-          {pageAllowed && (page === "Inventory" || page === "Products") && <ProductsPage branchId={user.branchId}/>}
+          {pageAllowed && page === "Estimates" && <EstimatesPage branchId={operationUser.branchId} actorId={user.id} canDecide={user.role === "Admin" || user.role === "Manager" || user.role === "Customer"} canSend={user.role !== "Customer"} customerScope={user.role === "Customer" ? user.customerId : undefined}/>}
+          {pageAllowed && (page === "Invoices" || page === "Receivables" || page === "Payments") && <BillingPage branchId={operationUser.branchId} actorId={user.id} canEdit={user.role !== "Customer"} customerScope={user.role === "Customer" ? user.customerId : undefined} mode={page === "Receivables" ? "receivables" : page === "Payments" ? "payments" : "invoices"}/>}
+          {pageAllowed && page === "Stock Adjustments" && <StockAdjustmentsPage branchId={operationUser.branchId} actorId={user.id}/>}
+          {pageAllowed && page === "Customers" && <CustomersPage branchId={operationUser.branchId} actorId={user.id}/>}
+          {pageAllowed && page === "Expenses" && <ExpensesPage branchId={operationUser.branchId} actorId={user.id}/>}
+          {pageAllowed && (page === "Reports" || page === "Finance") && <ReportsPage branchId={operationUser.branchId}/>}
+          {pageAllowed && (page === "Warranty" || page === "Warranty Claims") && <WarrantyPage branchId={operationUser.branchId} actorId={user.id}/>}
+          {pageAllowed && page === "Audit Log" && <AuditLogPage branchId={operationUser.branchId} canSeeAll={user.role === "Admin"}/>}
+          {pageAllowed && (page === "Suppliers" || page === "Purchase Orders") && <PurchasingPage branchId={operationUser.branchId} actorId={user.id}/>}
+          {pageAllowed && page === "Cash Register" && <CashRegisterPage branchId={operationUser.branchId} cashierId={user.id}/>}
+          {pageAllowed && (page === "Sales" || page === "Refunds") && <SalesPage key={operationUser.branchId} branchId={operationUser.branchId} actorId={user.id} canRefund={can(toDomainRole(user.role), "pos.refund")}/>}
+          {pageAllowed && page === "POS" && <POS key={operationUser.branchId} cart={cart} setCart={setCart} actor={operationUser}/>}
+          {pageAllowed && (page === "Inventory" || page === "Products") && <ProductsPage branchId={operationUser.branchId}/>}
           {pageAllowed && (page === "AI Diagnosis" || page === "Diagnosis") && <AIDiagnosis/>}
-          {pageAllowed && !["Dashboard", "Repairs", "My Repairs", "Repair Board", "New Repair", "Repair Details", "My Repair Details", "POS", "Inventory", "AI Diagnosis", "Diagnosis", "Cash Register", "Sales", "Refunds", "Estimates", "Invoices", "Receivables", "Payments", "Stock Adjustments", "Customers", "Expenses", "Reports", "Finance", "Warranty", "Warranty Claims", "Audit Log", "Suppliers", "Purchase Orders"].includes(page) && <ModulePreview page={page} user={user} source={{ repairs: scopedJobs, products: scopedProducts }}/>}
+          {pageAllowed && (page === "Notifications" || page === "Profile") && <AccountPage page={page} user={user} source={{ repairs: scopedJobs, products: scopedProducts }}/>}
         </main>
       </div>
 
       {mobileNav && <div className="scrim" onClick={() => setMobileNav(false)}/>}
-      {searchOpen && <SearchModal user={user} data={scopedRepairs} close={() => setSearchOpen(false)} navigate={(p) => { navigate(p); setSearchOpen(false); }}/>}
+      {searchOpen && <SearchModal user={user} data={scopedRepairs} close={() => setSearchOpen(false)} navigate={(p, id) => { navigate(p, id); setSearchOpen(false); }}/>}
     </div>
   );
 }
 
 function Login({ dark, setDark, onLogin }: { dark: boolean; setDark: (value: boolean) => void; onLogin: (user: User, remember: boolean) => void }) {
   const { db } = useDb();
-  const [mode, setMode] = useState<"login" | "forgot" | "reset" | "success" | "portal">("login");
+  const [mode, setMode] = useState<"login" | "portal">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [portalToken, setPortalToken] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [remember, setRemember] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -494,7 +513,9 @@ function Login({ dark, setDark, onLogin }: { dark: boolean; setDark: (value: boo
         role: "Customer",
         branchId: "",
         branch: "Customer portal",
-      }, remember);
+      }, false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not open the portal.");
     } finally {
       setLoading(false);
     }
@@ -505,14 +526,6 @@ function Login({ dark, setDark, onLogin }: { dark: boolean; setDark: (value: boo
     setPassword("Demo@123");
     setError("");
   };
-  const resetPassword = () => {
-    if (password.length < 8 || password !== confirmPassword) {
-      setError(password.length < 8 ? "Password must contain at least 8 characters." : "Passwords do not match.");
-      return;
-    }
-    setError("");
-    setMode("success");
-  };
 
   return <div className={`${dark ? "app dark" : "app"} auth-page`}>
     <button className="icon-btn auth-theme" onClick={() => setDark(!dark)} title="Switch theme"><Icon name={dark ? "sun" : "moon"}/></button>
@@ -521,7 +534,7 @@ function Login({ dark, setDark, onLogin }: { dark: boolean; setDark: (value: boo
         <div className="brand auth-logo-row"><div className="logo"><Icon name="tool" size={22}/></div><div><strong>FixFlow</strong><small>Smart repair management & POS</small></div></div>
         <div className="auth-message"><span className="auth-kicker">ONE CONNECTED WORKFLOW</span><h1>Run your repair business with clarity.</h1><p>Repairs, inventory, sales and customer care — organized intelligently in one reliable workspace.</p></div>
         <div className="auth-flow">{[["Repair intake","tool"],["Smart diagnosis","brain"],["Payment & warranty","shield"]].map(([label, icon], index) => <div key={label}><span><Icon name={icon as IconName}/></span><strong>{label}</strong>{index < 2 && <Icon name="arrow" size={14}/>}</div>)}</div>
-        <div className="auth-trust"><Icon name="shield"/><span><strong>Secure role-based workspace</strong><small>Every user sees only the tools and data they are authorized to access.</small></span></div>
+        <div className="auth-trust"><Icon name="shield"/><span><strong>Local demo workspace</strong><small>Try the repair workflow with sample accounts and browser-local data.</small></span></div>
       </div>
     </div>
     <div className="auth-form-panel">
@@ -531,8 +544,8 @@ function Login({ dark, setDark, onLogin }: { dark: boolean; setDark: (value: boo
           {error && <div className="login-error"><Icon name="alert"/><span><strong>Unable to sign in</strong>{error}</span></div>}
           <label>Email address<div className="auth-input"><Icon name="users"/><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="name@company.com"/></div></label>
           <label>Password<div className="auth-input"><Icon name="shield"/><input type={showPassword ? "text" : "password"} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Enter your password"/><button onClick={() => setShowPassword(!showPassword)}>{showPassword ? "Hide" : "Show"}</button></div></label>
-          <div className="login-options"><label className="check-label"><input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)}/><span>Remember me</span></label><button onClick={() => { setMode("forgot"); setError(""); }}>Forgot password?</button></div>
-          <Button onClick={submitLogin}>{loading ? <><span className="spinner"/>Signing in...</> : "Sign In"}</Button>
+          <div className="login-options"><label className="check-label"><input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)}/><span>Remember me</span></label></div>
+          <Button onClick={submitLogin} disabled={loading}>{loading ? <><span className="spinner"/>Signing in...</> : "Sign In"}</Button>
           <div className="demo-divider"><span>Prototype demo accounts</span></div>
           <div className="demo-roles">{(Object.keys(demoUsers) as Role[]).map((role) => <button className={email === demoUsers[role].email ? "selected" : ""} onClick={() => selectDemo(role)} key={role}><span><Icon name={role === "Admin" ? "shield" : role === "Manager" ? "branch" : role === "Technician" ? "tool" : role === "Cashier" ? "cash" : "users"}/></span><strong>{role}</strong><small>{role === "Customer" ? "Portal" : role === "Technician" ? "Repairs" : role === "Cashier" ? "POS" : role === "Manager" ? "Branch" : "Full access"}</small></button>)}</div>
           <p className="demo-hint">Demo password: <strong>Demo@123</strong></p>
@@ -544,29 +557,14 @@ function Login({ dark, setDark, onLogin }: { dark: boolean; setDark: (value: boo
           <div className="login-heading"><span>CUSTOMER PORTAL</span><h2>Track your repair</h2><p>Paste the portal code from your invoice or the text message we sent you. No password needed.</p></div>
           {error && <div className="login-error"><Icon name="alert"/><span><strong>Unable to open the portal</strong>{error}</span></div>}
           <label>Portal code<div className="auth-input"><Icon name="shield"/><input value={portalToken} onChange={(event) => setPortalToken(event.target.value)} placeholder="ptk_cus_…" autoFocus/></div></label>
-          <Button onClick={submitPortal}>{loading ? <><span className="spinner"/>Opening…</> : "Open my portal"}</Button>
+          <Button onClick={submitPortal} disabled={loading}>{loading ? <><span className="spinner"/>Opening…</> : "Open my portal"}</Button>
           <p className="demo-hint">
             The code is the only credential, and it is never put in a link you could forward by accident. If you have
             lost it, ask the branch that took your device in and they will send a new one.
           </p>
         </>}
-        {mode === "forgot" && <>
-          <button className="auth-back" onClick={() => setMode("login")}><Icon name="chevron" size={15}/> Back to sign in</button>
-          <div className="login-heading"><div className="reset-icon"><Icon name="send"/></div><h2>Forgot your password?</h2><p>Enter your account email and we'll simulate sending a secure reset link.</p></div>
-          <label>Email address<div className="auth-input"><Icon name="users"/><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="name@company.com"/></div></label>
-          <Button onClick={() => setMode("reset")}>Send reset link</Button>
-        </>}
-        {mode === "reset" && <>
-          <button className="auth-back" onClick={() => setMode("forgot")}><Icon name="chevron" size={15}/> Back</button>
-          <div className="login-heading"><div className="reset-icon"><Icon name="shield"/></div><h2>Create a new password</h2><p>Choose a secure password for {email || "your FixFlow account"}.</p></div>
-          {error && <div className="login-error"><Icon name="alert"/><span>{error}</span></div>}
-          <label>New password<div className="auth-input"><Icon name="shield"/><input type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 8 characters"/></div></label>
-          <label>Confirm password<div className="auth-input"><Icon name="shield"/><input type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} placeholder="Enter password again"/></div></label>
-          <Button onClick={resetPassword}>Reset password</Button>
-        </>}
-        {mode === "success" && <div className="reset-success"><div className="success-mark"><Icon name="check" size={27}/></div><h2>Password reset successfully</h2><p>Your prototype password has been updated. You can now return to the login screen.</p><Button onClick={() => { setMode("login"); setPassword(""); setConfirmPassword(""); }}>Return to Login</Button></div>}
       </Card>
-      <p className="auth-footer">Prototype environment · Protected by role-based access control</p>
+      <p className="auth-footer">Prototype environment · Use sample data</p>
     </div>
   </div>;
 }
@@ -581,8 +579,9 @@ function Login({ dark, setDark, onLogin }: { dark: boolean; setDark: (value: boo
 function LineChart({ points }: { points: SeriesPoint[] }) {
   const W = 700, H = 220, PAD = 8;
   const peak = Math.max(1, ...points.map((point) => Math.max(point.revenue, point.expenses)));
+  const floor = Math.min(0, ...points.map((point) => Math.min(point.revenue, point.expenses)));
   const x = (i: number) => points.length <= 1 ? W / 2 : (i / (points.length - 1)) * W;
-  const y = (value: number) => H - PAD - (value / peak) * (H - PAD * 2);
+  const y = (value: number) => H - PAD - ((value - floor) / (peak - floor)) * (H - PAD * 2);
 
   const path = (pick: (point: SeriesPoint) => number) =>
     points.map((point, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(1)} ${y(pick(point)).toFixed(1)}`).join(" ");
@@ -590,11 +589,11 @@ function LineChart({ points }: { points: SeriesPoint[] }) {
 
   return <div className="line-chart">
     <div className="y-labels">
-      {[1, 0.75, 0.5, 0.25, 0].map((fraction) => <span key={fraction}>{formatLKRCompact(Math.round(peak * fraction))}</span>)}
+      {[1, 0.75, 0.5, 0.25, 0].map((fraction) => <span key={fraction}>{formatLKRCompact(Math.round(floor + (peak - floor) * fraction))}</span>)}
     </div>
     <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label="Revenue and expenses over time">
       <defs><linearGradient id="area" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#8b5cf6" stopOpacity=".24"/><stop offset="1" stopColor="#8b5cf6" stopOpacity="0"/></linearGradient></defs>
-      <path className="area" d={`${revenue} L${W} ${H} L0 ${H}Z`}/>
+      <path className="area" d={`${revenue} L${W} ${y(0)} L0 ${y(0)}Z`}/>
       <path className="chart-line revenue" d={revenue}/>
       <path className="chart-line payments" d={path((point) => point.expenses)}/>
     </svg>
@@ -692,15 +691,13 @@ function Dashboard({ navigate, data, figures, money, weekSeries, monthSeries, ov
   </>;
 }
 
-function RoleDashboard({ user, data, jobs, navigate, figures, sales, lowStock }: { user: User; data: RepairRow[]; jobs: RepairJob[]; navigate: (page: string, param?: string) => void; figures: DashboardFigures; sales: Sale[]; lowStock: Product[] }) {
+function RoleDashboard({ user, outstanding, data, jobs, navigate, figures, sales, lowStock }: { user: User; outstanding: number; data: RepairRow[]; jobs: RepairJob[]; navigate: (page: string, param?: string) => void; figures: DashboardFigures; sales: Sale[]; lowStock: Product[] }) {
   if (user.role === "Customer") {
     const repair = data[0];
     // Every figure below is computed from this visitor's own records. The card
     // used to show "Rs. 18,500" and "43 days" to whoever signed in — a customer
     // portal is the worst place for an invented number, because the person
     // reading it has no way to check it.
-    const mySales = sales.filter((sale) => sale.customerId === user.customerId)
-    const outstanding = mySales.reduce((sum, sale) => sum + Math.max(0, sale.total - sale.amountPaid), 0)
     const pendingQuotes = data.filter((row) => row.status === "Awaiting Approval").length
     // The timeline used to mark steps 1-3 complete and step 4 current for
     // everyone. Now it comes from the repair's actual status, via the same
@@ -708,7 +705,7 @@ function RoleDashboard({ user, data, jobs, navigate, figures, sales, lowStock }:
     const portalJob = repair ? jobs.find((j) => j.jobNumber === repair.id) : undefined
     const portalProgress = portalJob ? customerProgress(portalJob.status) : null
     return <div className="customer-dashboard">
-      <Card className="customer-status-hero"><div className="customer-status-copy"><span className="portal-kicker">ACTIVE REPAIR</span><div><h2>{repair?.device || "No active repairs"}</h2>{repair && <Badge>{repair.status}</Badge>}</div><p>{repair?.id} · Estimated completion {repair?.eta}</p><Button onClick={() => navigate("My Repair Details")}>View repair details <Icon name="arrow" size={15}/></Button></div><div className="status-device"><Icon name="laptop" size={42}/><span>Repair in progress</span></div></Card>
+      <Card className="customer-status-hero"><div className="customer-status-copy"><span className="portal-kicker">ACTIVE REPAIR</span><div><h2>{repair?.device || "No active repairs"}</h2>{repair && <Badge>{repair.status}</Badge>}</div><p>{repair?.id} · Estimated completion {repair?.eta}</p>{repair && <Button onClick={() => navigate("My Repair Details", repair.id)}>View repair details <Icon name="arrow" size={15}/></Button>}</div><div className="status-device"><Icon name="laptop" size={42}/><span>Repair in progress</span></div></Card>
       <div className="kpi-grid customer-kpis">
         {[
           ["My Active Repairs", String(data.length), "tool", "purple"],
@@ -716,14 +713,14 @@ function RoleDashboard({ user, data, jobs, navigate, figures, sales, lowStock }:
           ["Outstanding Invoice", formatLKR(outstanding), "receipt", "blue"],
         ].map(([label, value, icon, tone]) => <Card className="kpi" key={label}><div className={`kpi-icon ${tone}`}><Icon name={icon as IconName}/></div><div className="kpi-label">{label}</div><div className="kpi-value">{value}</div><div className="kpi-change positive">From your records <span>your account only</span></div></Card>)}
       </div>
-      <div className="customer-home-grid"><Card className="portal-timeline-card"><div className="card-head"><div><h2>Repair progress</h2><p>We'll notify you whenever your repair moves forward.</p></div><Badge>{repair?.status || "No repair"}</Badge></div><div className="portal-progress">{portalProgress === null
+      <div className="customer-home-grid"><Card className="portal-timeline-card"><div className="card-head"><div><h2>Repair progress</h2><p>Latest recorded repair status</p></div><Badge>{repair?.status || "No repair"}</Badge></div><div className="portal-progress">{portalProgress === null
             ? <p className="muted">No repair records to show progress for.</p>
             : portalProgress.cancelled
               ? <p className="danger-text" role="status">This repair was cancelled. Please contact the branch if that is unexpected.</p>
               : portalProgress.steps.map((item, index) => <div className={index < portalProgress.current ? "complete" : index === portalProgress.current ? "current" : ""} key={item}><span>{index < portalProgress.current ? <Icon name="check" size={14}/> : index + 1}</span><div><strong>{item}</strong><small>{index < portalProgress.current ? "Completed" : index === portalProgress.current ? "In progress" : "Pending"}</small></div></div>)}</div></Card>
         <Card className="portal-actions"><div className="card-head"><div><h2>Needs your attention</h2><p>Actions for your account</p></div></div>{pendingQuotes > 0 && <div className="attention-item"><div className="kpi-icon pink"><Icon name="file"/></div><div><strong>Estimate ready to review</strong><span>{pendingQuotes} repair{pendingQuotes === 1 ? "" : "s"} awaiting your approval</span></div><Icon name="chevron"/></div>}
           {repair && <div className="attention-item"><div className="kpi-icon blue"><Icon name="bell"/></div><div><strong>Latest update</strong><span>{repair.id} is {repair.status}</span></div><Icon name="chevron"/></div>}
-          {pendingQuotes === 0 && !repair && <p className="muted">Nothing needs your attention right now.</p>}<Button kind="secondary" onClick={() => navigate("Support")}>Contact support</Button></Card>
+          {pendingQuotes === 0 && !repair && <p className="muted">Nothing needs your attention right now.</p>}</Card>
       </div>
     </div>;
   }
@@ -780,10 +777,8 @@ function CustomerRepairs({ data, navigate }: { data: RepairRow[]; navigate: (pag
 }
 
 function CustomerRepairDetails({ jobNumber, jobs }: { jobNumber: string; jobs: RepairJob[] }) {
-  // The route parameter decides which repair this is; falling back to the
-  // first only covers a customer who lands here without picking one.
-  const repair = jobs.find((j) => j.jobNumber === jobNumber) ?? jobs[0];
-  if (!repair) return <Card className="empty-module"><Icon name="tool" size={32}/><h2>No repair found</h2><p>This account has no active repair records.</p></Card>;
+  const repair = jobs.find((j) => j.jobNumber === jobNumber);
+  if (!repair) return <Card className="empty-module"><Icon name="tool" size={32}/><h2>No repair found</h2><p>No repair matches this reference in your account.</p></Card>;
 
   const progress = customerProgress(repair.status);
   return <><Card className="repair-hero"><div className="repair-device"><div className="device-icon"><Icon name="laptop" size={25}/></div><div><div><span>{repair.jobNumber}</span><Badge>{STATUS_LABEL[repair.status]}</Badge></div><h2>{repair.deviceSummary}</h2><p>Your repair</p></div></div><div className="repair-facts"><div><span>Estimated completion</span><strong>{repair.expectedCompletion ? formatEta(repair) : "Not set yet"}</strong></div><div><span>Work recorded so far</span><strong>{formatLKR(repair.labourCost)}</strong></div></div></Card><div className="customer-detail-grid"><Card className="portal-timeline-card"><div className="card-head"><div><h2>Your repair journey</h2><p>Simple, customer-friendly progress updates.</p></div></div>
@@ -793,7 +788,7 @@ function CustomerRepairDetails({ jobNumber, jobs }: { jobNumber: string; jobs: R
   </Card></div>
   </>;
 }
-function Repairs({ navigate, data, technician = false }: { navigate: (p: string) => void; data: RepairRow[]; technician?: boolean }) {
+function Repairs({ navigate, data, technician = false }: { navigate: (p: string, id?: string) => void; data: RepairRow[]; technician?: boolean }) {
   const [term, setTerm] = useState("");
   const [status, setStatus] = useState("all");
   const [assignee, setAssignee] = useState("all");
@@ -837,20 +832,20 @@ function Repairs({ navigate, data, technician = false }: { navigate: (p: string)
   </>;
 }
 
-function RepairTable({ compact = false, navigate, data, showFinancial = true }: { compact?: boolean; navigate: (p: string) => void; data: RepairRow[]; showFinancial?: boolean }) {
+function RepairTable({ compact = false, navigate, data, showFinancial = true }: { compact?: boolean; navigate: (p: string, id?: string) => void; data: RepairRow[]; showFinancial?: boolean }) {
   return <div className="table-wrap"><table><thead><tr><th>Repair</th><th>Customer & device</th>{!compact && <th>Technician</th>}<th>Status</th>{!compact && <th>Priority</th>}<th>{compact || !showFinancial ? "Due" : "Amount"}</th><th/></tr></thead>
-    <tbody>{data.slice(0, compact ? 4 : 5).map(r => <tr key={r.id} onClick={() => navigate("Repair Details")}>
+    <tbody>{(compact ? data.slice(0, 4) : data).map(r => <tr key={r.id}>
       <td><strong className="id-link">{r.id}</strong><span className="mobile-only">{r.customer}</span></td>
       <td><strong>{r.customer}</strong><span>{r.device}</span></td>{!compact && <td><div className="tech"><span>{r.tech.split(" ").map(x=>x[0]).join("")}</span>{r.tech}</div></td>}
-      <td><Badge>{r.status}</Badge></td>{!compact && <td><span className={`priority ${r.priority.toLowerCase()}`}>{r.priority}</span></td>}<td><strong>{compact ? r.eta : showFinancial ? r.amount : r.eta}</strong>{!compact && showFinancial && <span>{r.eta}</span>}</td><td><button className="more-btn"><Icon name="more"/></button></td>
+      <td><Badge>{r.status}</Badge></td>{!compact && <td><span className={`priority ${r.priority.toLowerCase()}`}>{r.priority}</span></td>}<td><strong>{compact ? r.eta : showFinancial ? r.amount : r.eta}</strong>{!compact && showFinancial && <span>{r.eta}</span>}</td><td><button className="more-btn" aria-label={`Open repair ${r.id}`} onClick={() => navigate("Repair Details", r.id)}><Icon name="chevron"/></button></td>
     </tr>)}</tbody></table></div>;
 }
 
-function RepairBoard({ data }: { data: RepairRow[] }) {
+function RepairBoard({ data, navigate }: { data: RepairRow[]; navigate: (page: string, id?: string) => void }) {
   const columns = boardColumns(data);
   return <div className="kanban">{columns.map((col) => <div className="kanban-col" key={col.label}><div className="kanban-head"><Badge>{col.label}</Badge><span>{col.rows.length}</span></div>
     {col.rows.length === 0 && <p className="muted">Nothing here.</p>}
-    {col.rows.map((r) => <Card className="repair-card" key={r.id}><div><strong>{r.id}</strong><span className={`priority ${r.priority.toLowerCase()}`}>{r.priority}</span></div><h3>{r.device}</h3><p>{r.customer}</p><div className="repair-card-foot"><span><Icon name="clock" size={14}/>{r.eta}</span><div className="avatar tiny">{r.tech.split(" ").map(x=>x[0]).join("")}</div></div></Card>)}
+    {col.rows.map((r) => <Card className="repair-card" key={r.id} onClick={() => navigate("Repair Details", r.id)}><div><strong>{r.id}</strong><span className={`priority ${r.priority.toLowerCase()}`}>{r.priority}</span></div><h3>{r.device}</h3><p>{r.customer}</p><div className="repair-card-foot"><span><Icon name="clock" size={14}/>{r.eta}</span><div className="avatar tiny">{r.tech.split(" ").map(x=>x[0]).join("")}</div></div></Card>)}
   </div>)}</div>;
 }
 
@@ -1104,8 +1099,8 @@ function RepairDetails({ jobNumber, technician = false, actor, navigate }: {
   const [busy, setBusy] = useState(false);
 
   const repair = useMemo(
-    () => (data?.jobs ?? []).find((r) => r.jobNumber === jobNumber),
-    [data, jobNumber],
+    () => scopeRepairsFor(data?.jobs ?? [], actor).find((r) => r.jobNumber === jobNumber),
+    [data, actor, jobNumber],
   );
   const techs = useMemo(() => technicianNames(data?.users ?? []), [data]);
   const { data: history } = useQuery(
@@ -1120,7 +1115,7 @@ function RepairDetails({ jobNumber, technician = false, actor, navigate }: {
 
   if (loading) return <Card><p className="muted">Loading repair…</p></Card>;
   if (!repair) {
-    return <Card><h2>Repair not found</h2><p className="danger-text" role="alert">No repair matches {jobNumber ? `"${jobNumber}"` : "that reference"}.</p><Button kind="secondary" onClick={() => navigate("Repairs")}>Back to repairs</Button></Card>;
+    return <Card><h2>Repair not found</h2><p className="danger-text" role="alert">No repair matches {jobNumber ? `"${jobNumber}"` : "that reference"}.</p><Button kind="secondary" onClick={() => navigate(technician ? "My Repairs" : "Repairs")}>Back to repairs</Button></Card>;
   }
 
   /** §28.10 — only the moves the workflow and this role actually permit. */
@@ -1142,13 +1137,12 @@ function RepairDetails({ jobNumber, technician = false, actor, navigate }: {
     }
   };
 
-  const tabs = technician
-    ? ["Overview", "Diagnosis", "Parts", "Activities", "Testing", "Warranty"]
-    : ["Overview", "Diagnosis", "Estimate", "Parts", "Activities", "Testing", "Invoice", "Warranty"];
+  const tabs = ["Overview", "Parts"];
   const trail = history ?? [];
   const currentIndex = trail.length ? trail.length - 1 : 0;
 
   return <><Card className="repair-hero"><div className="repair-device"><div className="device-icon"><Icon name="laptop" size={25}/></div><div><div><span>{repair.jobNumber}</span><Badge>{STATUS_LABEL[repair.status]}</Badge></div><h2>{repair.deviceSummary}</h2><p>{repair.customerName} · {PRIORITY_LABEL[repair.priority]} priority</p></div></div><div className="repair-facts"><div><span>Technician</span><strong>{techs[repair.technicianId] ?? "Unassigned"}</strong></div><div><span>Estimated completion</span><strong>{formatEta(repair)}</strong></div>{!technician && <div><span>Labour so far</span><strong>{formatLKR(repair.labourCost)}</strong></div>}</div></Card>
+    {can(toDomainRole(actor.role), "repair.assign_technician") && <RepairAllocation repair={repair} actorId={actor.id}/>}
     <div className="tabs">{tabs.map((x) => <button className={tab === x ? "active" : ""} onClick={() => setTab(x)} key={x}>{x}</button>)}</div>
     <div className="detail-grid">{tab === "Parts" ? <RepairPartsPanel
         repair={repair}
@@ -1195,12 +1189,22 @@ function POS({ cart, setCart, actor }: {
   const { db, bump } = useDb();
   const { data: posData, loading } = useQuery(
     async (d) => ({
-      products: await d.products.list(),
+      products: (await d.products.list()).filter((product) => product.branchId === actor.branchId),
       held: await d.heldSales.list(actor.branchId),
       customers: await d.customers.list(),
     }),
     [actor.branchId],
   );
+  const searchInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const focusSearch = (event: KeyboardEvent) => {
+      if (event.key !== "F2") return;
+      event.preventDefault();
+      searchInput.current?.focus();
+    };
+    window.addEventListener("keydown", focusSearch);
+    return () => window.removeEventListener("keydown", focusSearch);
+  }, []);
   const all = posData?.products ?? [];
   const held = posData?.held ?? [];
   const customers = posData?.customers ?? [];
@@ -1261,8 +1265,7 @@ function POS({ cart, setCart, actor }: {
   });
 
   /** A line can never exceed what is actually available to sell. */
-  const availableFor = (product: Product) =>
-    product.stockOnHand - product.reserved - (cart[product.id] ?? 0) + (cart[product.id] ?? 0);
+  const availableFor = availableUnits;
 
   const holdSale = async () => {
     if (!lines.length) { setError("There is nothing in the cart to hold."); return; }
@@ -1330,9 +1333,22 @@ function POS({ cart, setCart, actor }: {
     }
   };
 
-  return <div className="pos-layout"><div className="pos-products"><div className="pos-search"><Icon name="search"/><input value={term} onChange={(e) => setTerm(e.target.value)} placeholder="Search products, SKU or scan barcode..."/><kbd>F2</kbd></div><div className="category-row">{categories.map((x) => <button className={category === x ? "active" : ""} key={x} onClick={() => setCategory(x)}>{x}</button>)}</div><div className="product-grid">{loading && <p className="muted">Loading products…</p>}
+  return <div className="pos-layout"><div className="pos-products"><div className="pos-search"><Icon name="search"/><input ref={searchInput} value={term} onChange={(e) => setTerm(e.target.value)} onKeyDown={(event) => {
+    if (event.key !== "Enter" || busy || !term.trim()) return;
+    const code = term.trim().toLowerCase();
+    const product = all.find((item) => item.barcode.toLowerCase() === code || item.sku.toLowerCase() === code);
+    if (!product) return;
+    const quantity = (cart[product.id] ?? 0) + 1;
+    if (!product.isService && quantity > availableFor(product)) {
+      setError("There is no more stock available for this item.");
+      return;
+    }
+    change(product.id, quantity);
+    setTerm("");
+    setError("");
+  }} placeholder="Search products, SKU or scan barcode..."/><kbd>F2</kbd></div><div className="category-row">{categories.map((x) => <button className={category === x ? "active" : ""} key={x} onClick={() => setCategory(x)}>{x}</button>)}</div><div className="product-grid">{loading && <p className="muted">Loading products…</p>}
       {!loading && visible.length === 0 && <p className="muted">No products match that search.</p>}
-      {visible.map((p) => <Card className="product-card" key={p.id}><div className="product-icon"><Icon name={CATEGORY_ICON[p.category] ?? "tool"} size={28}/></div><div className="stock-pill">{p.stockOnHand - p.reserved} available</div><h3>{p.name}</h3><p>{p.sku}</p><div><strong>{formatLKR(p.priceCents)}</strong><button onClick={() => change(p.id, (cart[p.id] ?? 0) + 1)}><Icon name="plus" size={17}/></button></div></Card>)}</div></div>
+      {visible.map((p) => <Card className="product-card" key={p.id}><div className="product-icon"><Icon name={CATEGORY_ICON[p.category] ?? "tool"} size={28}/></div><div className="stock-pill">{p.isService ? "Service" : `${availableFor(p)} available`}</div><h3>{p.name}</h3><p>{p.sku}</p><div><strong>{formatLKR(p.priceCents)}</strong><button aria-label={`Add ${p.name}`} disabled={busy || (!p.isService && (cart[p.id] ?? 0) >= availableFor(p))} onClick={() => change(p.id, (cart[p.id] ?? 0) + 1)}><Icon name="plus" size={17}/></button></div></Card>)}</div></div>
     <Card className="cart-panel"><div className="cart-head"><div><h2>Current sale</h2><p>{itemCount} item{itemCount === 1 ? "" : "s"}</p></div><button className="more-btn" onClick={() => setCart({})} title="Clear the cart"><Icon name="more"/></button></div>{customerId
         ? <button className="customer-add" onClick={() => { setCustomerId(""); }} title="Remove the customer and sell as a walk-in"><Icon name="users"/><span><strong>{customers.find((c) => c.id === customerId)?.fullName ?? "Customer"}</strong><small>Click to sell as a walk-in instead</small></span><Icon name="check"/></button>
         : <button className="customer-add" onClick={() => { setPickingCustomer((v) => !v); setCustomerTerm(""); }}><Icon name="users"/><span><strong>Add customer</strong><small>Optional for walk-in sales</small></span><Icon name="chevron"/></button>}
@@ -1342,8 +1358,8 @@ function POS({ cart, setCart, actor }: {
       </div>}
       <div className="cart-items">{lines.length === 0 && <p className="muted">The cart is empty.</p>}
         {lines.map(({ product: p, quantity: q }) => {
-          const max = p.stockOnHand - p.reserved;
-          return <div className="cart-item" key={p.id}><div className="product-mini"><Icon name={CATEGORY_ICON[p.category] ?? "tool"}/></div><div><strong>{p.name}</strong><span>{formatLKR(p.priceCents)} · {max} available</span><div className="qty"><button onClick={() => change(p.id, q - 1)}><Icon name="minus" size={13}/></button><span>{q}</span><button onClick={() => q < max ? change(p.id, q + 1) : setError(`Only ${max} of "${p.name}" available.`)}><Icon name="plus" size={13}/></button></div></div><strong>{formatLKR(p.priceCents * q)}</strong></div>;
+          const max = availableFor(p);
+          return <div className="cart-item" key={p.id}><div className="product-mini"><Icon name={CATEGORY_ICON[p.category] ?? "tool"}/></div><div><strong>{p.name}</strong><span>{formatLKR(p.priceCents)} · {p.isService ? "Service" : `${max} available`}</span><div className="qty"><button aria-label={`Remove one ${p.name}`} disabled={busy} onClick={() => change(p.id, q - 1)}><Icon name="minus" size={13}/></button><span>{q}</span><button aria-label={`Add one ${p.name}`} disabled={busy || (!p.isService && q >= max)} onClick={() => change(p.id, q + 1)}><Icon name="plus" size={13}/></button></div></div><strong>{formatLKR(p.priceCents * q)}</strong></div>;
         })}</div>
       <div className="cart-summary"><div><span>Subtotal</span><strong>{formatLKR(totals.gross)}</strong></div>
         <div><span>Discount</span><input className="input" type="number" min={0} value={discount / 100} onChange={(e) => setDiscount(Math.max(0, Math.round((Number(e.target.value) || 0) * 100)))} style={{ width: 90 }} placeholder="0"/></div>
@@ -1352,7 +1368,7 @@ function POS({ cart, setCart, actor }: {
       {receipt && <p className="success-text" role="status">Sale {receipt.number} completed · {formatLKR(receipt.total)} · {receipt.method}</p>}
       {error && <p className="danger-text" role="alert">{error}</p>}
       <div className="payment-methods">{(["cash", "card", "bank_transfer"] as const).map((x) => <button className={method === x ? "active" : ""} key={x} onClick={() => setMethod(x)}><Icon name={x === "bank_transfer" ? "transfer" : x}/>{x === "bank_transfer" ? "Bank" : x[0].toUpperCase() + x.slice(1)}</button>)}</div>
-      <Button onClick={complete}>{busy ? "Completing…" : `Complete sale · ${formatLKR(totals.total)}`}</Button>
+      <Button onClick={complete} disabled={busy || !lines.length}>{busy ? "Completing…" : `Complete sale · ${formatLKR(totals.total)}`}</Button>
       {held.length > 0 && <div className="held-sales"><h3>Held sales</h3>{held.map((h) => <div className="held-row" key={h.id}><div><strong>{h.items.reduce((sum, i) => sum + i.quantity, 0)} item{h.items.reduce((sum, i) => sum + i.quantity, 0) === 1 ? "" : "s"}</strong><span>{new Date(h.createdAt).toLocaleTimeString()}{h.customerName ? ` · ${h.customerName}` : " · Walk-in"}</span></div><div className="held-actions"><button className="btn secondary" onClick={() => resume(h.id)}>Resume</button><button className="btn ghost" onClick={() => discardHeld(h.id)}>Discard</button></div></div>)}</div>}<Button kind="secondary" onClick={holdSale}>Hold sale</Button>
     </Card></div>;
 }
@@ -1393,7 +1409,7 @@ const NOTIFICATION_ICON: Record<string, IconName> = {
   payment_receipt: "cash",
 };
 
-function ModulePreview({ page, user, source }: { page: string; user: User; source: { repairs: RepairJob[]; products: Product[] } }) {
+function AccountPage({ page, user, source }: { page: string; user: User; source: { repairs: RepairJob[]; products: Product[] } }) {
   if (page === "Notifications") {
     // §21 — derived from live records. A notification that cannot be traced to
     // a record trains people to ignore the panel.
@@ -1408,14 +1424,10 @@ function ModulePreview({ page, user, source }: { page: string; user: User; sourc
       {notes.map((note, index) => <div className="notification-row" key={note.id}><div className={`kpi-icon ${note.severity === "warning" ? "amber" : note.severity === "success" ? "cyan" : index === 0 ? "purple" : "blue"}`}><Icon name={NOTIFICATION_ICON[note.kind] ?? "bell"}/></div><div><strong>{note.title}</strong><p>{note.body}</p><span>{note.link}</span></div>{index === 0 && <i/>}</div>)}
     </Card>;
   }
-  // Anything reaching here is a sidebar label with no screen behind it. It says
-  // so plainly. Inventing record counts, growth percentages or a "connected and
-  // ready" claim for a module that does not exist is worse than an empty state,
-  // because it cannot be distinguished from a module that does work (§32).
-  return <Card className="empty-module"><Icon name="settings" size={32}/><h2>{page} is not built yet</h2><p>This menu item has no screen behind it. Nothing on this page is connected to your data, and no records will appear here until the module is implemented.</p></Card>;
+  return <><Card><dl className="info-list"><div><dt>Name</dt><dd>{user.name}</dd></div><div><dt>Email</dt><dd>{user.email}</dd></div><div><dt>Role</dt><dd>{user.role}</dd></div><div><dt>Branch</dt><dd>{user.branch}</dd></div></dl></Card>{user.role === "Technician" && <TechnicianAvailability id={user.id}/>}</>;
 }
 
-function SearchModal({ user, data, close, navigate }: { user: User; data: RepairRow[]; close:()=>void; navigate:(p:string)=>void }) {
+function SearchModal({ user, data, close, navigate }: { user: User; data: RepairRow[]; close:()=>void; navigate:(p:string, id?: string)=>void }) {
   const [query, setQuery] = useState("");
   const actions: Record<Role, Array<[string,string,IconName]>> = {
     Admin: [["Create new repair","New Repair","plus"],["Open point of sale","POS","cart"],["Run AI diagnosis","AI Diagnosis","brain"]],
@@ -1424,8 +1436,9 @@ function SearchModal({ user, data, close, navigate }: { user: User; data: Repair
     Cashier: [["Open point of sale","POS","cart"],["Search branch customers","Customers","users"],["Open cash register","Cash Register","cash"]],
     Customer: [["Track my repair","My Repairs","tool"],["View my invoice","Invoices","file"],["Contact support","Support","phone"]],
   };
-  const visibleRepairs = query.trim() ? data.filter((repair) => `${repair.id} ${repair.device} ${repair.customer}`.toLowerCase().includes(query.toLowerCase())) : [];
-  return <div className="modal-wrap" onMouseDown={close}><div className="search-modal" onMouseDown={e=>e.stopPropagation()}><div className="command-input"><Icon name="search"/><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder={`Search your ${user.role.toLowerCase()} workspace...`}/><kbd>ESC</kbd></div>{visibleRepairs.length > 0 && <div className="search-section"><span>AUTHORIZED REPAIR RESULTS</span>{visibleRepairs.map((repair)=><button key={repair.id} onClick={()=>navigate(user.role === "Customer" ? "My Repair Details" : "Repair Details")}><span><Icon name="tool"/></span><div><strong>{repair.device}</strong><small>{repair.id} · {repair.status}</small></div><Icon name="chevron"/></button>)}</div>}<div className="search-section"><span>{query ? "AUTHORIZED ACTIONS" : "QUICK ACTIONS"}</span>{actions[user.role].map(([label,page,icon])=><button key={label} onClick={()=>navigate(page)}><span><Icon name={icon}/></span><div><strong>{label}</strong><small>{page}</small></div><Icon name="chevron"/></button>)}</div><div className="search-foot"><span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span><span><kbd>↵</kbd> Open</span><span className="search-scope"><Icon name="shield" size={12}/>{user.role} results only</span></div></div></div>;
+  const detailsPage = user.role === "Customer" ? "My Repair Details" : "Repair Details";
+  const visibleRepairs = query.trim() && canOpenPage(user, detailsPage) ? data.filter((repair) => `${repair.id} ${repair.device} ${repair.customer}`.toLowerCase().includes(query.trim().toLowerCase())) : [];
+  return <div className="modal-wrap" onMouseDown={close}><div className="search-modal" onMouseDown={e=>e.stopPropagation()}><div className="command-input"><Icon name="search"/><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder={`Search your ${user.role.toLowerCase()} workspace...`}/><kbd>ESC</kbd></div>{visibleRepairs.length > 0 && <div className="search-section"><span>AUTHORIZED REPAIR RESULTS</span>{visibleRepairs.map((repair)=><button key={repair.id} onClick={()=>navigate(detailsPage, repair.id)}><span><Icon name="tool"/></span><div><strong>{repair.device}</strong><small>{repair.id} · {repair.status}</small></div><Icon name="chevron"/></button>)}</div>}<div className="search-section"><span>{query ? "AUTHORIZED ACTIONS" : "QUICK ACTIONS"}</span>{actions[user.role].filter(([, page]) => canOpenPage(user, page)).map(([label,page,icon])=><button key={label} onClick={()=>navigate(page)}><span><Icon name={icon}/></span><div><strong>{label}</strong><small>{page}</small></div><Icon name="chevron"/></button>)}</div><div className="search-foot"><span className="search-scope"><Icon name="shield" size={12}/>{user.role} results only</span></div></div></div>;
 }
 
 export default App;

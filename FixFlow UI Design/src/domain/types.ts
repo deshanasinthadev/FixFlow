@@ -70,6 +70,7 @@ export interface User {
   role: Role
   branchId: ID | 'all'
   active: boolean
+  allocation?: { available: boolean; specializations: string[]; skills: string[]; capacityMinutes: number }
   createdAt: ISODate
   updatedAt: ISODate
 }
@@ -138,6 +139,7 @@ export type RepairStatus = (typeof REPAIR_STATUSES)[number]
 export type RepairPriority = 'low' | 'normal' | 'high' | 'urgent'
 
 export interface RepairJob {
+  estimatedMinutes?: number
   id: ID
   /** Human-facing number, e.g. FX-2026-000123. */
   jobNumber: string
@@ -402,6 +404,8 @@ export interface SaleItem {
   unitPrice: MinorUnits
   unitCost: MinorUnits
   lineTotal: MinorUnits
+  /** Services sold without a stock movement. Older stock-tracked lines omit this. */
+  isService?: boolean
 }
 
 export interface Sale {

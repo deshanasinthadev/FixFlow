@@ -193,7 +193,8 @@ service cloud.firestore {
 
       // Owner of the repair, or the technician assigned to it, or staff.
       allow read: if signedIn()
-                  && (isAdmin() || isManager() || isTechnician() || isCashier()
+                  && (isAdmin() || isManager() || isCashier()
+                      || (isTechnician() && requestOfDiagnosis().assignedTechnicianId == request.auth.uid)
                       || requestOfDiagnosis().customerId == request.auth.uid);
 
       // New diagnoses: a technician may only write one for a repair assigned
@@ -203,9 +204,14 @@ service cloud.firestore {
       allow create: if (isAdmin() || isManager())
                     || (isTechnician()
                         && request.resource.data.source in ['technician', 'ai']
-                        && request.resource.data.requestId is string);
+                        && request.resource.data.requestId is string
+                        && get(/databases/$(database)/documents/repair_requests/$(request.resource.data.requestId))
+                             .data.assignedTechnicianId == request.auth.uid);
 
-      allow update: if isAdmin() || isManager() || isTechnician();
+      allow update: if isAdmin() || isManager()
+                    || (isTechnician()
+                        && requestOfDiagnosis().assignedTechnicianId == request.auth.uid
+                        && request.resource.data.requestId == resource.data.requestId);
       allow delete: if isAdmin();
     }
 
@@ -243,10 +249,8 @@ service cloud.firestore {
     // spare_parts — stock is read broadly, written by staff only.
     // ==========================================================================
     match /spare_parts/{partId} {
-      // Customers see parts (names, availability) but never the supplier or
-      // cost fields; the client simply does not render them. Reads are open
-      // to any signed-in user so the parts picker works for technicians.
-      allow read: if signedIn();
+      // This collection contains internal supplier and cost fields.
+      allow read: if isStaff();
 
       allow create, update: if isAdmin() || isManager();
 
@@ -254,6 +258,7 @@ service cloud.firestore {
       // transaction that also writes repair_requests/{id}/parts; allowing the
       // stock decrement here is what makes that atomic write possible.
       allow update: if isTechnician()
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['quantity', 'status', 'updatedAt'])
                     && request.resource.data.quantity is int
                     && request.resource.data.quantity >= 0
                     && request.resource.data.quantity < resource.data.quantity;

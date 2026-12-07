@@ -113,6 +113,7 @@ export interface Db {
     byRole(role: User['role']): Promise<User[]>
     /** Technicians who may be assigned work. */
     technicians(branchId?: string): Promise<User[]>
+    saveAllocationProfile(id: string, profile: NonNullable<User['allocation']>): Promise<void>
   }
 
   customers: {
@@ -143,6 +144,7 @@ export interface Db {
      */
     changeStatus(id: string, to: RepairStatus, actorId: string, note?: string): Promise<RepairJob>
     assignTechnician(id: string, technicianId: string, actorId: string): Promise<RepairJob>
+    autoAssign(id: string, actorId: string, minutes: number, skills: string[]): Promise<RepairJob>
     update(id: string, patch: Partial<RepairInput>): Promise<RepairJob>
     history(id: string): Promise<RepairStatusHistoryEntry[]>
     /** The next job number for a branch, e.g. FX-2026-004822. */

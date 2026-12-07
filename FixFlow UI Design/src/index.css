@@ -251,6 +251,36 @@
    exempt: it is the only signal that a save is in flight, and freezing it
    would read as a hung request rather than as calm. Everything else here is
    decorative — the theme fade, the sidebar collapse, hover easing. */
+@media (max-width: 900px) {
+  .customer-home-grid,
+  .customer-detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .topbar .profile {
+    display: flex;
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .topbar select.branch-select {
+    display: block;
+    max-width: 110px;
+    padding-inline: 5px;
+  }
+
+  .topbar .global-search {
+    min-width: 32px;
+    margin-inline: 4px;
+  }
+
+  .topbar .global-search kbd {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

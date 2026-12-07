@@ -200,10 +200,9 @@ describe('availableUnits', () => {
 
 import { computeMoneyFigures, computeSeries, countOverdueRepairs } from './figures'
 
-const invoice = (over: Record<string, unknown> = {}) => ({
-  repairId: 'fxr_1',
-  paidTotal: 5000_00,
-  createdAt: '2026-03-18T10:00:00.000',
+const receipt = (over: Record<string, unknown> = {}) => ({
+  amount: 5000_00,
+  paidAt: '2026-03-18T10:00:00.000',
   ...over,
 })
 
@@ -215,7 +214,7 @@ const expense = (over: Record<string, unknown> = {}) => ({
 
 describe('computeMoneyFigures', () => {
   it('returns zeros rather than plausible numbers when there is no data', () => {
-    expect(computeMoneyFigures({ sales: [], invoices: [], expenses: [] }, NOW)).toEqual({
+    expect(computeMoneyFigures({ sales: [], repairReceipts: [], expenses: [] }, NOW)).toEqual({
       todaySales: 0, todayRepairIncome: 0, todayExpenses: 0, todayProfit: 0,
     })
   })
@@ -226,27 +225,26 @@ describe('computeMoneyFigures', () => {
         sale({ createdAt: '2026-03-18T09:00:00.000', subtotal: 10000_00, discount: 0, total: 10000_00 }),
         sale({ createdAt: '2026-03-17T09:00:00.000', subtotal: 99000_00, discount: 0, total: 99000_00 }),
       ],
-      invoices: [], expenses: [],
+      repairReceipts: [], expenses: [],
     }, NOW)
     expect(figures.todaySales).toBe(10000_00)
   })
 
-  it('counts repair income as what was paid, not what was billed', () => {
+  it('sums collected repair payments and reversals', () => {
     const figures = computeMoneyFigures({
       sales: [],
-      invoices: [
-        invoice({ paidTotal: 3000_00 }),
-        // An invoice with nothing collected yet is a receivable, not income.
-        invoice({ paidTotal: 0 }),
+      repairReceipts: [
+        receipt({ amount: 3000_00 }),
+        receipt({ amount: -1000_00 }),
       ],
       expenses: [],
     }, NOW)
-    expect(figures.todayRepairIncome).toBe(3000_00)
+    expect(figures.todayRepairIncome).toBe(2000_00)
   })
 
-  it('ignores an invoice with no repair — that is a counter sale, not repair income', () => {
+  it('excludes repair payments collected on earlier days', () => {
     const figures = computeMoneyFigures({
-      sales: [], invoices: [invoice({ repairId: '' })], expenses: [],
+      sales: [], repairReceipts: [receipt({ paidAt: '2026-03-17T10:00:00.000' })], expenses: [],
     }, NOW)
     expect(figures.todayRepairIncome).toBe(0)
   })
@@ -258,7 +256,7 @@ describe('computeMoneyFigures', () => {
         subtotal: 10000_00, discount: 0, total: 10000_00,
         items: [{ id: 'i', productId: 'p', productName: 'x', quantity: 2, unitPrice: 5000_00, unitCost: 3000_00, lineTotal: 10000_00 }],
       })],
-      invoices: [invoice({ paidTotal: 4000_00 })],
+      repairReceipts: [receipt({ amount: 4000_00 })],
       expenses: [expense({ amount: 1500_00 })],
     }, NOW)
     // 10,000 sales + 4,000 repair − 6,000 COGS − 1,500 expenses
@@ -272,7 +270,7 @@ describe('computeMoneyFigures', () => {
         subtotal: 10000_00, discount: 0, total: 10000_00,
         items: [{ id: 'i', productId: 'p', productName: 'x', quantity: 1, unitPrice: 10000_00, unitCost: 10000_00, lineTotal: 10000_00 }],
       })],
-      invoices: [], expenses: [],
+      repairReceipts: [], expenses: [],
     }, NOW)
     // Sold at cost: revenue of 10,000 must produce profit of zero.
     expect(figures.todaySales).toBe(10000_00)
@@ -282,13 +280,13 @@ describe('computeMoneyFigures', () => {
 
 describe('computeSeries', () => {
   it('returns every bucket in the window, including empty ones', () => {
-    const series = computeSeries({ sales: [], invoices: [], expenses: [] }, 'day', 7, NOW)
+    const series = computeSeries({ sales: [], repairReceipts: [], expenses: [] }, 'day', 7, NOW)
     expect(series).toHaveLength(7)
     expect(series.every((p) => p.revenue === 0 && p.expenses === 0)).toBe(true)
   })
 
   it('is ordered oldest first so the chart reads left to right in time', () => {
-    const series = computeSeries({ sales: [], invoices: [], expenses: [] }, 'day', 7, NOW)
+    const series = computeSeries({ sales: [], repairReceipts: [], expenses: [] }, 'day', 7, NOW)
     expect(series[6].key).toBe('2026-03-18')
     expect(series[0].key).toBe('2026-03-12')
   })
@@ -296,7 +294,7 @@ describe('computeSeries', () => {
   it('buckets a sale into its own day', () => {
     const series = computeSeries({
       sales: [sale({ createdAt: '2026-03-16T09:00:00.000', subtotal: 7000_00, discount: 0, total: 7000_00 })],
-      invoices: [], expenses: [],
+      repairReceipts: [], expenses: [],
     }, 'day', 7, NOW)
     expect(series.find((p) => p.key === '2026-03-16')?.revenue).toBe(7000_00)
     expect(series.find((p) => p.key === '2026-03-18')?.revenue).toBe(0)
@@ -308,7 +306,7 @@ describe('computeSeries', () => {
         sale({ createdAt: '2026-03-18T09:00:00.000', subtotal: 5000_00, discount: 0, total: 5000_00 }),
         sale({ createdAt: '2026-02-10T09:00:00.000', subtotal: 2000_00, discount: 0, total: 2000_00 }),
       ],
-      invoices: [], expenses: [],
+      repairReceipts: [], expenses: [],
     }, 'month', 3, NOW)
     expect(series).toHaveLength(3)
     expect(series.find((p) => p.key === '2026-03')?.revenue).toBe(5000_00)
@@ -319,7 +317,7 @@ describe('computeSeries', () => {
   it('adds expenses to the same bucket as revenue', () => {
     const series = computeSeries({
       sales: [sale({ createdAt: '2026-03-18T09:00:00.000', subtotal: 5000_00, discount: 0, total: 5000_00 })],
-      invoices: [],
+      repairReceipts: [],
       expenses: [expense({ amount: 800_00 })],
     }, 'day', 7, NOW)
     const today = series.find((p) => p.key === '2026-03-18')!

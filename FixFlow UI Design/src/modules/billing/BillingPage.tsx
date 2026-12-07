@@ -85,7 +85,7 @@ export function BillingPage({ branchId, actorId, canEdit, customerScope, mode = 
 
   const { data, loading } = useQuery(
     async (d) => ({
-      invoices: await d.invoices.list(scope),
+      invoices: (await d.invoices.list(scope)).filter((invoice) => !customerScope || invoice.status !== 'draft'),
       payments: await d.payments.list(scope),
       repairs: await d.repairs.list(scope),
       users: await d.users.list(),

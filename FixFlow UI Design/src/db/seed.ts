@@ -57,7 +57,7 @@ export const seedProducts: ProductT[] = rows.map((r) =>
     minStock: r.minStock,
     barcode: r.isService ? '' : `89${r.sku.replace(/[^0-9]/g, '').padEnd(6, '0')}`.slice(0, 12),
     isService: r.isService ?? false,
-    branchId: 'colombo',
+    branchId: 'br_colombo',
     createdAt: seededAt,
     updatedAt: seededAt,
   }),

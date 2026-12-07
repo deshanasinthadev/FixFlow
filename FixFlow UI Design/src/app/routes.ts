@@ -61,8 +61,12 @@ export const parseHash = (raw: string): RouteTarget | null => {
   const [role, pageSlug, ...rest] = segments
   // Anything after the page slug is the record identifier. Joined back with
   // '/' and decoded so a job number or id survives the round trip.
-  const param = rest.length ? decodeURIComponent(rest.join('/')) : ''
-  return { role, page: deslugify(pageSlug), param }
+  try {
+    const param = rest.length ? decodeURIComponent(rest.join('/')) : ''
+    return { role, page: deslugify(pageSlug), param }
+  } catch {
+    return null
+  }
 }
 
 /** Round-trips a route target through the hash format. */

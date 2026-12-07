@@ -1,0 +1,1 @@
+{"name":"fixflow-api","private":true,"type":"module","scripts":{"start":"node index.mjs","test":"node --test"},"dependencies":{"mysql2":"^3.16.0"}}

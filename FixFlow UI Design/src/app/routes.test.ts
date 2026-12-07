@@ -133,4 +133,8 @@ describe('route parameters', () => {
     const target = { role: 'admin', page: 'Repair Details', param: 'FX 2026/004821?' }
     expect(parseHash(formatRoute(target))).toEqual(target)
   })
+
+  it('rejects malformed percent encoding without throwing', () => {
+    expect(parseHash('#/admin/repair-details/%E0%A4%A')).toBeNull()
+  })
 })
