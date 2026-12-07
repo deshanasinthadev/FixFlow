@@ -1,6 +1,6 @@
 # FixFlow university demonstration
 
-Open [the connected demo](http://127.0.0.1:4179/) and look for **Demo Mode** on the sign-in screen. This workspace uses the isolated `fixflow_demo` MySQL database. Its people, repairs, messages and payments are synthetic.
+With the configured MySQL instance running, run `.\START_DEMO.bat` from the repository root. Open [the connected demo](http://127.0.0.1:4179/) and look for **Demo Mode** on the sign-in screen. This workspace uses the isolated `fixflow_demo` MySQL database. Its people, repairs, messages and payments are synthetic. [Startup guide](STARTUP_GUIDE.md)
 
 | Role | Email | Password |
 | --- | --- | --- |
@@ -170,7 +170,7 @@ node tests/browser/browser-smoke.mjs http://127.0.0.1:4178/ --audit-operations
 | Live diagnosis is unavailable | Check Python health on `4191`, the artifact path and `ML_ORIGIN`. |
 | Assignment fails | Use the clean demo’s skills and duration. Previous rehearsal assignments change workloads. |
 | Completion is blocked | Move to **testing**, then record a passing quality check. |
-| Today’s receipts are empty | Use **Last seven days** for historical data, record a simulated payment, or explicitly reset before the rehearsal to rebase the dates. |
+| Today’s receipts are empty | Restart the demo using `START_DEMO.bat` to add sample activity for an empty reporting day. Existing dates and ledger entries are retained. |
 
 ## Existing workspace boundaries
 

@@ -5,8 +5,10 @@ import { join } from "node:path"
 import assert from "node:assert/strict"
 import { runOperationsAudit } from "./connected-operations.mjs"
 import { runNextDemoAudit } from "./next-demo.mjs"
+import { verifyDemoVisibility } from "./demo-visibility.mjs"
 const base = new URL(process.argv[2] ?? "http://127.0.0.1:4179/")
-const nextDemo = process.argv.includes("--next-demo")
+const visibility = process.argv.some((value) => value === "--connected-visible" || value === "--next-visible")
+const nextDemo = process.argv.includes("--next-demo") || process.argv.includes("--next-visible")
 assert(
   ["127.0.0.1", ...(nextDemo ? ["localhost"] : [])].includes(base.hostname),
   "Smoke tests must use a local FixFlow instance",
@@ -89,7 +91,7 @@ try {
       socket.send(JSON.stringify({ id: key, method, params }))
       setTimeout(() => {
         if (pending.delete(key)) reject(new Error(method + ` timed out`))
-      }, nextDemo ? 25000 : 8000).unref()
+      }, nextDemo || visibility ? 25000 : 8000).unref()
     })
   const run = async (expression) => {
     const response = await send("Runtime.evaluate", {
@@ -185,12 +187,14 @@ try {
   }
   await send("Page.enable")
   await send("Runtime.enable")
-  if (nextDemo || process.argv.includes("--audit-operations")) await send("Network.enable")
+  if (nextDemo || visibility || process.argv.includes("--audit-operations")) await send("Network.enable")
   const startupAt = performance.now()
   await send("Page.navigate", { url: base.href })
   await has(nextDemo ? "Welcome back" : "Sign in to FixFlow")
   const startupMs = performance.now() - startupAt
-  if (nextDemo) {
+  if (visibility) {
+    await verifyDemoVisibility({ run, send, has, until, button, input, errors, next: nextDemo })
+  } else if (nextDemo) {
     assert.equal(process.env.FIXFLOW_DEMO_BROWSER_TEST, "isolated", "Use a separate seeded Next.js demo instance")
     await runNextDemoAudit({ run, send, has, until, button, input, errors, base })
   } else if (process.argv.includes("--audit-operations")) {

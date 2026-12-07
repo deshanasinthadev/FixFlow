@@ -10,7 +10,7 @@ A customer brings in a faulty device. FixFlow records the complaint, suggests po
 | Next.js demo | [Next page router](frontend/src/app/page.tsx) | Separate synthetic MySQL database with a demo role picker. |
 | Offline prototype | [Figma Make application](<FixFlow UI Design/src/App.tsx>) | Browser-local sample records and demo roles. Useful when MySQL is unavailable. |
 
-Follow the [startup guide](STARTUP_GUIDE.md) for the exact commands. A connected demo uses three terminals for Python, Node and React, plus an existing local MySQL instance.
+On Windows, run [START_DEMO.bat](START_DEMO.bat) after starting the configured local MySQL instance. It verifies and fills the demo schemas and prints the URLs for both workspaces. [Startup guide](STARTUP_GUIDE.md)
 
 ## Read these files in order
 

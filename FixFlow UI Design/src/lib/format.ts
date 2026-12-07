@@ -49,3 +49,9 @@ export function relativeTime(iso: string, now: Date = new Date()): string {
 
 export const available = (p: { stockOnHand: number; reserved: number }) =>
   p.stockOnHand - p.reserved
+
+export function shortDocumentReference(id: string): string {
+  // New demo batches reuse sequence numbers. Include their batch number in the visible code.
+  const batch = /^dec0f100-00(2[4-9]|3[0-9])-4000-8000-/.exec(id)?.[1]
+  return (batch ? batch + id.slice(-6) : id.slice(-8)).toUpperCase()
+}

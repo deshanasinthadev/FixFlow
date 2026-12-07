@@ -6,8 +6,9 @@ import { computeDocument } from '../../FixFlow UI Design/src/domain/calculations
 import { stages } from '../../server/services/repair-progress.mjs'
 import { cases, customers, parts, supplementalKnowledge, technicians } from './demo-catalog.mjs'
 import { demoPassword } from '../../server/demo-environment.mjs'
+import { moveStock } from '../../server/services/operations-store.mjs'
 
-const id = (group, index) => 'dec0f100-' + String(group).padStart(4, '0') + '-4000-8000-' + String(index + 1).padStart(12, '0')
+export const id = (group, index) => 'dec0f100-' + String(group).padStart(4, '0') + '-4000-8000-' + String(index + 1).padStart(12, '0')
 const admin = (index = 0) => id(1, index)
 const technician = (index) => id(2, index)
 const customer = (index) => id(3, index)
@@ -44,7 +45,7 @@ export function insert(db, table, values) {
   return db.execute('INSERT INTO ' + table + ' (' + columns[table] + ') VALUES (' + placeholders + ')', values)
 }
 
-function scenario(index) {
+export function scenario(index) {
   const [category, brand, model, fault, symptoms, recommendation, labour, duration, staff, part] = cases[index % cases.length]
   const variation = Math.floor(index / cases.length)
   return {
@@ -180,10 +181,10 @@ async function seedChat(db, job) {
   }
 }
 
-async function seedRepair(db, job, result, now) {
+export async function seedRepair(db, job, result, now) {
   const { id: repair, device, assigned, index, stage, eventTime, total } = job
   const actor = admin(index % 2)
-  await insert(db, 'repair_jobs', [repair, device.id, assigned, job.symptoms, stages[stage], job.created])
+  await insert(db, 'repair_jobs', [repair, device.id, assigned, job.symptoms, job.closingStatus ?? stages[stage], job.created])
   for (let step = 0; step <= stage; step++) {
     const time = eventTime(step)
     await insert(db, 'repair_events', [repair, step === 0 ? device.owner : assigned, stages[step], time])
@@ -191,13 +192,19 @@ async function seedRepair(db, job, result, now) {
       step === 0 ? 'Your repair request was received.' : 'Repair status updated to ' + stages[step] + '.',
       time, (index + step) % 4 === 0 ? null : time])
   }
+  if (job.closingStatus) {
+    await insert(db, 'repair_events', [repair, actor, job.closingStatus, job.last])
+    await insert(db, 'customer_notifications', [device.owner, repair, 'Repair status updated to ' + job.closingStatus + '.', job.last, null])
+  }
   if (assigned) {
     await insert(db, 'repair_assignments', [repair, assigned, actor, job.duration, 'Demo bench assignment based on device and fault specialization.', job.created])
     await insert(db, 'diagnostic_suggestions', [id(7, index), repair, assigned, JSON.stringify(result), eventTime(1)])
     const due = stage === 4 ? new Date(job.last.valueOf() + days) : new Date(now.valueOf() + (index % 5 - 1) * days + 4 * 60 * minutes)
     await insert(db, 'repair_deadlines', [repair, due, actor, job.created])
   }
-  if (stage >= 2 && job.part !== null) {
+  if (job.stockPart) {
+    await moveStock(db, { partId: job.stockPart, actor: assigned, delta: -1, source: 'repair', sourceId: repair, repair, at: eventTime(2) })
+  } else if (stage >= 2 && job.part !== null) {
     await insert(db, 'inventory_movements', [id(6, job.part), assigned, repair, -1, job.partsCost, eventTime(2)])
   }
   if (stage >= 3) {
@@ -209,9 +216,9 @@ async function seedRepair(db, job, result, now) {
       job.recommendation + ' Confirmed at the bench. Actual duration ' + job.duration + ' min; final invoice LKR ' + (total / 100) + '.', job.last])
     const [{ insertId }] = await insert(db, 'repair_invoices', [repair, actor, job.labour, job.partsCost, job.discount, total, job.last])
     await insert(db, 'customer_notifications', [device.owner, repair, 'Your repair invoice is available.', job.last, index % 3 === 0 ? null : job.last])
-    if (index < 30) {
+    if (index < 30 || job.paymentFraction > 0) {
       const methods = ['cash', 'card', 'bank_transfer', 'other']
-      const first = Math.floor(total * (index < 20 && index % 3 === 0 ? 0.4 : index < 20 ? 1 : 0.35))
+      const first = Math.floor(total * (job.paymentFraction ?? (index < 20 && index % 3 === 0 ? 0.4 : index < 20 ? 1 : 0.35)))
       const record = (amount, indexInInvoice) => insert(db, 'invoice_payments',
         [insertId, actor, amount, methods[(index + indexInInvoice) % methods.length],
           'SIM-' + (index + 1) + '-' + (indexInInvoice + 1), job.last])

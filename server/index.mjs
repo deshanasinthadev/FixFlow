@@ -158,7 +158,7 @@ async function route(request, url, send) {
     const [rows] = await db.execute(`SELECT j.id,j.status,j.complaint,j.created_at,d.category,d.brand,d.model,${user.role === 'customer' ? 'NULL' : 'a.display_name'} AS technician,deadline.expected_at
       FROM repair_jobs j JOIN repair_devices d ON d.id = j.device_id
       LEFT JOIN accounts a ON a.id=j.technician_id LEFT JOIN repair_deadlines deadline ON deadline.repair_id=j.id WHERE ${ownership}
-      ORDER BY j.created_at DESC LIMIT 100`, values)
+      ORDER BY j.created_at DESC,j.id DESC LIMIT ?`, [...values, demoMode ? 1000 : 100])
     return send(200, rows)
   }
   if (pathname === '/api/repairs' && method === 'POST') {

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { downloadText } from '../lib/download'
-import { formatLKR } from '../lib/format'
+import { formatLKR, shortDocumentReference } from '../lib/format'
 import type { Sale } from '../domain/types'
 import type { ConnectedApi } from './connected-data'
 
@@ -167,7 +167,7 @@ export function ConnectedInvoices({ api, initialFilter, openRepair }: { api: Con
       <tbody>{rows?.map((row) => <tr key={row.reference}><td><button className="btn ghost" onClick={() => {
         if (row.repairId) openRepair(row.repairId)
         else void data.run(async () => setRetail(await api('/api/sales/' + row.saleId)), '')
-      }}>INV-{typeof row.reference === 'string' && row.reference.length === 36 ? row.reference.slice(-8).toUpperCase() : row.reference}</button></td>
+      }}>INV-{typeof row.reference === 'string' && row.reference.length === 36 ? shortDocumentReference(row.reference) : row.reference}</button></td>
         <td>{row.label}</td><td>{formatLKR(row.total)}</td><td>{formatLKR(row.balance)}</td><td>{new Date(row.at).toLocaleDateString()}</td></tr>)}</tbody></table></div>
     {rows?.length === 0 && <p>No invoices match these filters.</p>}
   </section>
@@ -280,7 +280,7 @@ export function ConnectedWarranties({ api, role }: { api: ConnectedApi; role: st
         }, 'Warranty issued.')
       }}>
         <label>Invoice<select value={invoice} onChange={(event) => chooseInvoice(event.target.value)} required><option value="">Choose an invoice</option>
-          {invoices.data?.map((row) => <option key={row.reference} value={row.reference}>INV-{String(row.reference).slice(-8)} · {row.label}</option>)}</select></label>
+          {invoices.data?.map((row) => <option key={row.reference} value={row.reference}>INV-{shortDocumentReference(String(row.reference))} · {row.label}</option>)}</select></label>
         {selectedInvoice?.saleId && <label>Covered product<select name="partId" required><option value="">Choose a product</option>
           {sale?.items.map((line) => <option key={line.id} value={line.productId}>{line.productName}</option>)}</select></label>}
         <label>Warranty start<input name="start" type="date" defaultValue={new Date().toISOString().slice(0, 10)} required /></label>

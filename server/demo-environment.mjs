@@ -1,5 +1,5 @@
 export const demoPassword = 'FixFlow@123'
-export const demoEmail = /^(?:admin(?:-02)?|technician(?:-0[2-8])?|customer(?:-(?:0[2-9]|[12][0-9]|30))?)@fixflow\.demo$/
+export const demoEmail = /^(?:admin(?:-02)?|technician(?:-0[2-9]|-10)?|customer(?:-(?:0[2-9]|[1-4][0-9]|50))?)@fixflow\.demo$/
 const demoDatabase = /^fixflow_demo(?:_[a-z0-9]+)?$/
 export const demoMarker = 'fixflow-university-synthetic-only-v1'
 

@@ -1,4 +1,5 @@
 import { transaction } from '../config/mysql-connection.mjs'
+import { shortDocumentReference } from '../../FixFlow UI Design/src/lib/format.ts'
 import { branchId } from './catalog.mjs'
 import { audit, choice, fail, id, identifier, integer, itemLines, methods, moveStock, string } from './operations-store.mjs'
 
@@ -14,7 +15,7 @@ async function orders(db, orderId = null) {
     const rows = lines.filter((line) => line.purchase_id === order.id)
     const total = rows.reduce((sum, line) => sum + line.quantity * line.unit_cost_minor, 0)
     const received = rows.reduce((sum, line) => sum + line.received * line.unit_cost_minor, 0)
-    return { id: order.id, poNumber: 'PO-' + order.id.slice(-8).toUpperCase(), branchId, supplierId: order.supplier_id,
+    return { id: order.id, poNumber: 'PO-' + shortDocumentReference(order.id), branchId, supplierId: order.supplier_id,
       supplierName: order.supplierName, status: order.status, supplierInvoiceNumber: order.supplier_reference,
       createdAt: order.created_at, receivedAt: ['received', 'partially_received'].includes(order.status) ? order.updated_at : '',
       total, received, paid: Number(order.paid), due: received - Number(order.paid),

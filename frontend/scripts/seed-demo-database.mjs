@@ -1,8 +1,9 @@
+import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/mysql2'
 import { getTableConfig, MySqlDialect } from 'drizzle-orm/mysql-core'
 import { createDemoPool } from '../src/server/database/demo-connection.ts'
 import * as s from '../src/server/database/schema.ts'
-import { seedRecords } from './seed-demo-records.mjs'
+import { seedMissingRepairStatus, seedRecentActivity, seedRecords } from './seed-demo-records.mjs'
 
 const pool = createDemoPool(process.env)
 const db = drizzle(pool)
@@ -50,27 +51,33 @@ function createTable(table) {
 
 const lock = await pool.getConnection()
 try {
+  const checkOnly = process.argv[2] === '--check'
+  if (!checkOnly) {
+    const [[result]] = await lock.query("SELECT GET_LOCK('fixflow-next-demo-seed', 10) AS acquired")
+    if (result.acquired !== 1) throw new Error('A demo seed is already running.')
+  }
   const [[identity]] = await lock.query('SELECT DATABASE() AS schema_name, @@port AS mysql_port')
   const [existing] = await lock.query('SHOW TABLES')
   const names = existing.map((row) => Object.values(row)[0])
   const allowed = new Set(tables.map((table) => getTableConfig(table).name))
   if (names.some((name) => !allowed.has(name)) || (names.length && !names.includes('demo_seed_state')))
     throw new Error('The target is not an owned FixFlow Next demo schema. Existing tables were preserved.')
-  if (process.argv[2] !== '--check') {
-    const [[result]] = await lock.query("SELECT GET_LOCK('fixflow-next-demo-seed', 10) AS acquired")
-    if (result.acquired !== 1) throw new Error('A demo seed is already running.')
+  if (!checkOnly) {
     for (const table of tables) await lock.query(createTable(table))
-    const state = await db.select().from(s.seedState)
-    if (state.length === 0) {
-      await db.transaction(async (tx) => {
+    const [state] = await db.select().from(s.seedState)
+    if (state && (state.id !== 1 || ![1, 2].includes(state.version))) throw new Error('Unrecognized demo seed version.')
+    const now = new Date()
+    await db.transaction(async (tx) => {
+      if (!state) {
         await seedRecords(tx)
-        await tx.insert(s.seedState).values({ id: 1, version: 1 })
-      })
-      console.log('Inserted the FixFlow Next demo fixtures in one transaction.')
-    } else {
-      if (state[0].version !== 1) throw new Error('Unrecognized demo seed version.')
-      console.log('Demo fixtures already installed. Existing records preserved.')
-    }
+        await tx.insert(s.seedState).values({ id: 1, version: 2 })
+      } else if (state.version === 1) {
+        await tx.update(s.seedState).set({ version: 2 }).where(eq(s.seedState.id, 1))
+      }
+      if (state?.version !== 2) await seedMissingRepairStatus(tx, now)
+      await seedRecentActivity(tx, now)
+    })
+    console.log('Checked the FixFlow Next fixture version and daily ledger.')
   }
   const counts = {}
   for (const name of allowed) {

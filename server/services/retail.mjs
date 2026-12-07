@@ -1,4 +1,5 @@
 import { transaction } from '../config/mysql-connection.mjs'
+import { shortDocumentReference } from '../../FixFlow UI Design/src/lib/format.ts'
 import { branchId } from './catalog.mjs'
 import { audit, choice, fail, id, identifier, integer, itemLines, methods, moveStock, string } from './operations-store.mjs'
 
@@ -12,8 +13,8 @@ export async function readSales(db, { saleId = null, customerId = null } = {}) {
   if (!rows.length) return []
   const [lines] = await db.query('SELECT * FROM operation_sale_lines WHERE sale_id IN (?) ORDER BY part_id', [rows.map((row) => row.id)])
   return rows.map((sale) => ({
-    id: sale.id, branchId, receiptNumber: 'POS-' + sale.id.slice(-8).toUpperCase(),
-    invoiceId: sale.invoiceId, invoiceNumber: 'INV-' + sale.invoiceId.slice(-8).toUpperCase(),
+    id: sale.id, branchId, receiptNumber: 'POS-' + shortDocumentReference(sale.id),
+    invoiceId: sale.invoiceId, invoiceNumber: 'INV-' + shortDocumentReference(sale.invoiceId),
     customerId: sale.customer_id ?? '', customerName: sale.customerName ?? '', cashierId: sale.actor_id,
     createdAt: sale.created_at, subtotal: Number(sale.subtotal_minor), discount: Number(sale.discount_minor),
     total: Number(sale.total_minor), taxRate: 0, taxAmount: 0, paymentMethod: sale.method,

@@ -1,5 +1,6 @@
 import * as s from '../src/server/database/schema.ts'
 import { cases, customers as names, parts, technicians } from '../../database/demo-data/demo-catalog.mjs'
+import { and, eq, gte, like, lt } from 'drizzle-orm'
 
 const cities = ['Colombo','Galle','Kandy','Matara','Kurunegala','Jaffna','Negombo','Badulla','Wattala','Panadura']
 const examples = [
@@ -200,9 +201,65 @@ export async function seedRecords(tx) {
     const reply=await fetch(new URL('/predict',ml),{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(5000),
       body:JSON.stringify({category,brand:row.brand,model:row.model,symptoms:row.issue})})
     if(!reply.ok) throw new Error('Python diagnosis was unavailable during seeding.')
-    diagnostics.push({repairId:row.id,symptoms:row.issue,result:await reply.json(),date:row.createdAt})
+    diagnostics.push({repairId:row.id,symptoms:row.issue,result:{ ...await reply.json(), source:'demo_replay' },date:row.createdAt})
   }
   await tx.insert(s.aiDiagnostics).values(diagnostics)
   await tx.insert(s.aiConversations).values(repairs.slice(0,32).map((row)=>({title:'Repair review '+row.jobId,
     turns:[{role:'user',text:'Show the status of '+row.jobId},{role:'assistant',text:row.brand+' '+row.model+' · '+row.status}],date:row.updatedAt})))
+}
+
+export async function seedMissingRepairStatus(tx, now) {
+  const existing = await tx.select({ id: s.repairs.id }).from(s.repairs).where(eq(s.repairs.status, 'Cancelled')).limit(1)
+  if (existing.length) return
+  const examples = await tx.select({
+    customerId: s.customers.id, customerName: s.customers.name, customerPhone: s.customers.phone,
+    deviceType: s.devices.type, brand: s.devices.brand, model: s.devices.model, serial: s.devices.serial,
+  }).from(s.devices).innerJoin(s.customers, eq(s.customers.id, s.devices.customerId))
+    .where(like(s.devices.serial, 'DEMO-SN-%')).orderBy(s.devices.id).limit(2)
+  for (const [index, device] of examples.entries()) {
+    const createdAt = new Date(now.valueOf() - (index + 1) * 86_400_000)
+    const jobId = 'FF-DEMO-CANCEL-' + (index + 1)
+    const [{ id }] = await tx.insert(s.repairs).values({
+      ...device, jobId, status: 'Cancelled', issue: 'Customer withdrew the intake before parts were fitted.',
+      condition: 'Normal wear', priority: 'Medium', createdAt, updatedAt: createdAt,
+    }).$returningId()
+    await tx.insert(s.repairActivity).values([
+      { repairId: id, action: 'Repair received', user: 'Demo counter', description: 'Synthetic intake', createdAt },
+      { repairId: id, action: 'Repair cancelled', user: 'Demo counter', description: 'No parts or payments recorded.', createdAt },
+    ])
+  }
+}
+
+// Match the dashboard's Asia/Colombo reporting day while keeping existing dates.
+export async function seedRecentActivity(tx, now) {
+  const day = 86_400_000
+  const sriLankaOffset = 19_800_000
+  const from = new Date(Math.floor((now.valueOf() + sriLankaOffset) / day) * day - sriLankaOffset)
+  const until = new Date(from.valueOf() + day)
+  const key = new Date(from.valueOf() + sriLankaOffset).toISOString().slice(0, 10)
+  const [sale] = await tx.select({ id: s.invoices.id }).from(s.invoices)
+    .where(and(eq(s.invoices.type, 'Sale'), gte(s.invoices.date, from), lt(s.invoices.date, until))).limit(1)
+  if (!sale) {
+    const sku = 'DEMO-DAILY-SERVICE'
+    const [service] = await tx.select().from(s.products).where(eq(s.products.sku, sku))
+    const [newService] = service ? [] : await tx.insert(s.products).values({
+      name: 'Workshop training inspection', sku, barcode: 'DEMO-SVC-INSPECTION', category: 'Services',
+      costPrice: '0', sellingPrice: '4250.00', stock: 0, minStock: 0, description: 'Synthetic bench inspection service.',
+    }).$returningId()
+    const productId = service?.id ?? newService.id
+    const amount = '4250.00'
+    const invoiceNo = 'INV-DEMO-' + key
+    const [{ id }] = await tx.insert(s.invoices).values({
+      invoiceNo, customerName: 'Walk-in Customer', type: 'Sale', status: 'Paid', date: now,
+      items: [{ productId, name: 'Workshop training inspection', qty: 1, price: Number(amount), cost: 0 }],
+      subtotal: amount, total: amount, paid: amount, paymentMethod: 'Cash',
+    }).$returningId()
+    await tx.insert(s.payments).values({ paymentId: 'PAY-DEMO-' + key, invoiceId: id, invoiceNo,
+      customerName: 'Walk-in Customer', amount, method: 'Cash', status: 'Completed', date: now })
+    await tx.insert(s.auditLogs).values({ user: 'Demo counter', action: 'Recorded synthetic inspection', module: 'POS', description: invoiceNo, date: now })
+  }
+  const [expense] = await tx.select({ id: s.expenses.id }).from(s.expenses)
+    .where(and(gte(s.expenses.date, from), lt(s.expenses.date, until))).limit(1)
+  if (!expense) await tx.insert(s.expenses).values({ expenseId: 'EXP-DEMO-' + key, category: 'Parts',
+    description: 'Synthetic inspection supplies', amount: '1150.00', method: 'Cash', addedBy: 'Demo counter', date: now })
 }

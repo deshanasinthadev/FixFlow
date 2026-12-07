@@ -1,4 +1,5 @@
 import { transaction } from '../config/mysql-connection.mjs'
+import { shortDocumentReference } from '../../FixFlow UI Design/src/lib/format.ts'
 import { issueRepairInvoice } from './commerce.mjs'
 import { audit, calendarDate, choice, fail, id, identifier, integer, string } from './operations-store.mjs'
 
@@ -8,7 +9,7 @@ async function quotes(db, ownership, values, role) {
     WHERE ${ownership} ${role === 'customer' ? "AND q.status<>'draft'" : ''} ORDER BY q.created_at DESC,q.id LIMIT 300`, values)
   if (!rows.length) return []
   const [lines] = await db.query('SELECT * FROM operation_quote_lines WHERE quote_id IN (?) ORDER BY seq', [rows.map((row) => row.id)])
-  return rows.map((quote) => ({ ...quote, number: 'QT-' + quote.id.slice(-8).toUpperCase(), labour_minor: Number(quote.labour_minor),
+  return rows.map((quote) => ({ ...quote, number: 'QT-' + shortDocumentReference(quote.id), labour_minor: Number(quote.labour_minor),
     discount_minor: Number(quote.discount_minor), total_minor: Number(quote.total_minor),
     lines: lines.filter((line) => line.quote_id === quote.id) }))
 }
@@ -59,7 +60,7 @@ async function warranties(db, role, userId) {
     WHERE (?='admin' OR COALESCE(d.customer_id,s.customer_id)=?) ORDER BY w.expires_at DESC,w.id LIMIT 300`, [role, userId])
   if (!rows.length) return []
   const [claims] = await db.query('SELECT id,warranty_id,issue,findings,status,created_at FROM operation_warranty_claims WHERE warranty_id IN (?) ORDER BY created_at DESC', [rows.map((row) => row.id)])
-  return rows.map((row) => ({ ...row, number: 'WAR-' + row.id.slice(-8).toUpperCase(),
+  return rows.map((row) => ({ ...row, number: 'WAR-' + shortDocumentReference(row.id),
     deviceName: row.deviceName || (row.sale_id ? 'Counter purchase' : 'Repair'),
     claims: claims.filter((claim) => claim.warranty_id === row.id) }))
 }

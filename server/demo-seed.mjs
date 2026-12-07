@@ -5,6 +5,7 @@ import { columns, prepareDemo, writeDemo } from '../database/demo-data/demo-fixt
 import { verifyPassword } from './authentication/jwt-and-passwords.mjs'
 import { operationTables } from './services/operations-store.mjs'
 import { writeDemoOperations } from '../database/demo-data/demo-operations.mjs'
+import { prepareExpansion, seedMissingDailyActivity, writeExpansion } from '../database/demo-data/demo-expansion.mjs'
 
 const env = process.env
 const [command, confirmation, ...extra] = process.argv.slice(2)
@@ -19,6 +20,8 @@ const coreTables = Object.keys(columns)
 const tables = [...coreTables, ...operationTables]
 const markerTable = 'fixflow_demo_state'
 const receiptTable = 'operation_expense_receipts'
+const batchTable = 'fixflow_demo_batches'
+const expansion = 'coverage-v1'
 const db = connect(env)
 const connection = await db.getConnection()
 const lock = 'fixflow-demo:' + env.MYSQL_DATABASE
@@ -28,8 +31,16 @@ async function count(table) {
   return Number(row.records)
 }
 
+async function hasExpansion() {
+  const [available] = await connection.execute('SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?', [batchTable])
+  if (!available.length) return false
+  const [rows] = await connection.execute('SELECT 1 FROM ' + batchTable + ' WHERE name=?', [expansion])
+  return rows.length > 0
+}
+
 async function check() {
   await requireSeededDemo(connection)
+  const expanded = await hasExpansion()
   const counts = Object.fromEntries(await Promise.all(tables.map(async (table) => [table, await count(table)])))
   const [[roles], [stages], [money], [stock], [history], [integrity]] = await Promise.all([
     connection.query('SELECT role, COUNT(*) AS records FROM accounts GROUP BY role'),
@@ -71,9 +82,9 @@ async function check() {
   const [accounts] = await connection.query("SELECT email,password_hash,active FROM accounts WHERE id LIKE 'dec0f100-%'")
   const authenticated = await Promise.all(accounts.map(async ({ active, email, password_hash }) =>
     Boolean(active) && demoEmail.test(email) && await verifyPassword(demoPassword, password_hash)))
-  assert.equal(authenticated.filter(Boolean).length, 40, 'Seeded role credentials failed verification.')
+  assert.equal(authenticated.filter(Boolean).length, expanded ? 62 : 40, 'Seeded role credentials failed verification.')
   const [[marker]] = await connection.query('SELECT seeded_at,business_seeded_at,model_version FROM fixflow_demo_state WHERE id=1')
-  console.log(JSON.stringify({ database: env.MYSQL_DATABASE, ...marker, counts, roles, stages,
+  console.log(JSON.stringify({ database: env.MYSQL_DATABASE, ...marker, expanded, counts, roles, stages,
     billing: money[0], inventory: stock[0], history: history[0], integrity: integrity[0],
     credential_hashes_verified: authenticated.length }, null, 2))
 }
@@ -87,7 +98,7 @@ try {
     if (!acquired) throw new Error('Stop the connected demo API and any other demo seed process before writing fixtures.')
     const [schema] = await connection.query('SHOW FULL TABLES')
     const existing = schema.map((entry) => Object.values(entry))
-    if (existing.some(([name, type]) => type !== 'BASE TABLE' || ![...tables, markerTable, receiptTable].includes(name))) {
+    if (existing.some(([name, type]) => type !== 'BASE TABLE' || ![...tables, markerTable, receiptTable, batchTable].includes(name))) {
       throw new Error('The demo schema contains unrelated objects. Use a new empty dedicated schema.')
     }
     const marked = existing.some(([name]) => name === markerTable)
@@ -107,6 +118,7 @@ try {
     if (state?.marker !== demoMarker || (reset && !state.seeded_at)) throw new Error('Demo ownership could not be verified.')
     await migrate(connection)
     if (reset && await count(receiptTable)) throw new Error('This demo has stored receipts. Existing files and records were preserved.')
+    if (reset && await hasExpansion()) throw new Error('This demo has permanent fixtures. Create a separate empty demo schema for a new rehearsal.')
     if (!Object.hasOwn(state, 'business_seeded_at')) await connection.query('ALTER TABLE fixflow_demo_state ADD COLUMN business_seeded_at DATETIME(3)')
     if (!reset && state.seeded_at && state.business_seeded_at) {
       console.log('The demo schema is already seeded. Existing records were preserved.')
@@ -130,6 +142,24 @@ try {
         const now = plan?.now ?? new Date()
         await writeDemoOperations(connection, now)
         await connection.execute('UPDATE ' + markerTable + ' SET business_seeded_at=? WHERE id=1', [now])
+        await connection.commit()
+      } catch (error) {
+        await connection.rollback()
+        throw error
+      }
+    }
+    if (!reset) {
+      await connection.query('CREATE TABLE IF NOT EXISTS ' + batchTable +
+        ' (name VARCHAR(80) PRIMARY KEY, seeded_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)) ENGINE=InnoDB')
+      const now = new Date()
+      const plan = await hasExpansion() ? null : await prepareExpansion(now, env.ML_ORIGIN)
+      await connection.beginTransaction()
+      try {
+        if (plan) {
+          await writeExpansion(connection, plan)
+          await connection.execute('INSERT INTO ' + batchTable + ' (name) VALUES (?)', [expansion])
+        }
+        await seedMissingDailyActivity(connection, now)
         await connection.commit()
       } catch (error) {
         await connection.rollback()
