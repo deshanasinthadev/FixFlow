@@ -1,62 +1,85 @@
 # FixFlow
 
-Repair-shop management UI — repairs, inventory, POS, billing and a customer portal in one
-role-aware workspace. Built as a **front-end prototype**: all data is mock data held in React
-state, and there is no backend, database or real authentication yet.
+Repair-shop management for a small chain — repairs, inventory, POS, billing, purchasing,
+warranties and a customer portal in one role-aware workspace.
 
-Everything lives in [`FixFlow UI Design/`](./FixFlow%20UI%20Design).
+This repository now runs as a **full-stack demo**:
 
-## Stack
+| Layer | Tech | Port |
+|-------|------|------|
+| Frontend | React 19 · TypeScript · Vite 8 · Tailwind CSS v4 (`FixFlow UI Design/`) | **8443** |
+| Backend API | Node.js · Express · TypeScript (`server/`) | **5174** |
+| AI diagnostics | Python · FastAPI rule engine (`ai-service/`) | **8090** |
+| Database | MySQL 8, database **`fixflow_demo`** (31 tables) | 3306 |
 
-React 19 · TypeScript · Vite 8 · Tailwind CSS v4 (via `@tailwindcss/vite`)
+All demo data is stored **persistently in MySQL** through an idempotent seeder — the app never
+resets or deletes business records, and there is no in-memory or hardcoded-frontend data store.
 
-## Getting started
+## Quick start (for the demo)
 
-```bash
-cd "FixFlow UI Design"
-npm install
-npm run dev        # http://localhost:8443
+**Windows**
+
+```bat
+START_DEMO.bat
 ```
 
-| Script              | What it does                                    |
+**Linux/macOS**
+
+```bash
+./start_demo.sh
+```
+
+Then open **http://localhost:8443**. The script verifies MySQL connectivity, runs migrations,
+safely populates missing demo data (idempotent — never resets anything) and starts all three
+services. Details, manual start-up commands and demo accounts: [`docs/evidence/README.md`](./docs/evidence/README.md).
+
+**Demo accounts** — password for all: `Demo@123`
+
+- `admin@fixflow.com` (admin, all branches)
+- `manager@fixflow.com` (manager, Colombo) · `manager2@fixflow.com` (manager, Kandy)
+- `technician@fixflow.com` / `technician2@fixflow.com` (Colombo) · `technician3@fixflow.com` (Kandy)
+- `cashier@fixflow.com` (cashier, Colombo)
+- `customer1@fixflow.com` … `customer12@fixflow.com` (customer portal)
+
+## Repository layout
+
+```
+FixFlow UI Design/   Frontend (React 19 + Vite 8 + Tailwind 4) — role-aware UI, all modules
+server/              Backend (Express + mysql2): schema, idempotent seeder, REST API on :5174
+ai-service/          Python FastAPI diagnostics rule engine on :8090
+tools/               Dev utilities: dbctl (local MySQL-wire DB for sandboxed runs), e2e tests
+docs/evidence/       Demo-data fix evidence pack: root cause, SQL counts, screenshots
+START_DEMO.bat       Windows one-click startup (verify → migrate → seed if missing → run)
+start_demo.sh        Linux/macOS twin
+```
+
+## Frontend scripts
+
+| Script | What it does |
 | ------------------- | ----------------------------------------------- |
-| `npm run dev`       | Vite dev server with HMR                        |
-| `npm run typecheck` | `tsc --noEmit` — type errors fail the build     |
-| `npm run build`     | typecheck, then production build to `dist/`     |
-| `npm run preview`   | Serve the production build                      |
-| `npm run format`    | Format with `oxfmt`                             |
+| `npm run dev` | Vite dev server with HMR (`PORT` overrides 8443) |
+| `npm run typecheck` | `tsc --noEmit` — type errors fail the build |
+| `npm run build` | typecheck, then production build to `dist/` |
+| `npm run preview` | Serve the production build |
 
-Set `PORT` to change the dev/preview port. If you open the app through a proxy or preview
-hostname, set `FIGMA_DEV_SERVER_ALLOWED_HOSTS` to a comma-separated host list — otherwise
-Vite 8 rejects the unknown `Host` header with a 403.
+Backend scripts (`cd server`): `npm run ping` (DB connectivity), `npm run migrate`,
+`npm run seed` (idempotent), `npm run seed:check`, `npm run counts` (SQL row counts),
+`npm start` (API on 5174).
 
-## Demo accounts
+## Demo data & persistence guarantees
 
-Sign in with any role below; the password is `Demo@123` for all of them.
+- Seed data lives in `FixFlow UI Design/src/persistence/seedData.ts` and is written to MySQL by
+  `server/src/seed.ts` with deterministic IDs — re-running the seeder inserts nothing and never
+  deletes anything (proven: second run reports `inserted=0`).
+- `npm run migrate` only creates missing tables (`CREATE TABLE IF NOT EXISTS`) — there are no
+  destructive migrations.
+- Runtime changes (new customers, repairs, POS sales…) sync to MySQL through the API and survive
+  restarts of the frontend, backend and database (see `docs/evidence/README.md` for the test log).
 
-| Role       | Email                       | Sees                                            |
-| ---------- | --------------------------- | ----------------------------------------------- |
-| Admin      | `admin@fixflow.com`         | All branches, every module                      |
-| Manager    | `manager@fixflow.com`       | Colombo 03 branch only                          |
-| Technician | `technician@fixflow.com`    | Only repairs assigned to them; no pricing       |
-| Cashier    | `cashier@fixflow.com`       | POS, payments, branch register                  |
-| Customer   | `customer@fixflow.com`      | Only their own repairs, estimates and warranty  |
+## Where this started
 
-## Known limitations
-
-These are prototype gaps, not bugs — flagging them so nobody mistakes this for production-ready.
-
-- **No backend.** Every list, total and chart is hard-coded sample data in `src/App.tsx`.
-  Nothing is saved when you create a repair, complete a sale or adjust stock.
-- **Authentication is fake.** Credentials are checked in the browser and the session is a plain
-  JSON blob in `localStorage`, so anyone can edit their role there and unlock the Admin UI.
-  Role scoping is a UI convenience, not a security boundary — real authorization has to live
-  on a server.
-- **Many screens are shells.** Repairs, POS, inventory, repair details and AI diagnosis are
-  fleshed out; the remaining nav pages render a `ModulePreview` placeholder. Tab switches on
-  the repair-detail page change the heading but not the content.
-- **Not verified by tests.** There is no test runner, linter or CI configured yet.
-- **Duplicate lockfiles.** Both `package-lock.json` and `pnpm-lock.yaml` are committed, so npm
-  and pnpm installs can drift. Pick one package manager and delete the other lockfile.
-- **Fonts load from Google Fonts** at runtime (`src/index.css`), which adds a third-party
-  request and a flash of fallback text.
+The first commit is the original design-prototype UI with mock data held in React state. The
+current code connects that UI to the MySQL backend, adds the missing data-entry modules
+(POS checkout, sales history, purchasing, customers, devices, finance, expenses, invoices,
+payments, returns/refunds, warranties, claims, reports, notifications, branches, staff, audit
+logs, settings) and wires role-based login.

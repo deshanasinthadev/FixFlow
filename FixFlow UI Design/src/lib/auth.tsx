@@ -1,25 +1,21 @@
-import { createContext, useContext, useEffect, useState, ReactNode } from "react";
-import {
-  User as FirebaseUser,
-  signInWithEmailAndPassword,
-  signOut as firebaseSignOut,
-  onAuthStateChanged,
-  getIdTokenResult,
-  UserCredential,
-} from "firebase/auth";
-import { auth, functions } from "./firebase.js";
-import { httpsCallable } from "firebase/functions";
-import type { Session, Role } from "../domain/types.js";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import type { Session } from "../domain/types.js";
+import { fnCall, loginRequest, meRequest } from "../services/api.js";
 
-interface Claims {
-  role: Role;
-  branchId?: string;
-  customerId?: string;
-  technicianId?: string;
-}
+/**
+ * Authentication against the FixFlow backend (MySQL users table).
+ *
+ * The signed-in session (including the API token) is kept in localStorage so a
+ * page refresh stays signed in. Business data is NOT stored here — it always
+ * comes from the MySQL-backed /api/state endpoint.
+ */
+
+export type AuthSession = Session & { name?: string; token?: string };
+
+export const SESSION_STORAGE_KEY = "fixflow.session.v2";
 
 interface AuthContextValue {
-  session: Session | null;
+  session: AuthSession | null;
   loading: boolean;
   signIn: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   signOut: () => Promise<void>;
@@ -28,67 +24,94 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function readStoredSession(): AuthSession | null {
+  try {
+    const raw = window.localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AuthSession;
+    if (!parsed?.userId || !parsed?.token) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredSession(session: AuthSession | null): void {
+  try {
+    if (session) window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+    else window.localStorage.removeItem(SESSION_STORAGE_KEY);
+  } catch {
+    /* storage disabled — session stays in memory only */
+  }
+}
+
+export function currentToken(): string | undefined {
+  return readStoredSession()?.token;
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [session, setSession] = useState<Session | null>(null);
+  const [session, setSession] = useState<AuthSession | null>(null);
   const [loading, setLoading] = useState(true);
 
+  // Restore the session on boot and validate it against the API.
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
-      if (firebaseUser) {
-        try {
-          const tokenResult = await getIdTokenResult(firebaseUser, true);
-          const claims = tokenResult.claims as unknown as Claims;
-
-          const newSession: Session = {
-            userId: firebaseUser.uid,
-            role: claims.role,
-            branchId: claims.branchId ?? "default",
-            activeBranchId: claims.role === "admin" && claims.branchId === "all" ? "all" : claims.branchId ?? "default",
-            customerId: claims.customerId,
-            loggedInAt: new Date().toISOString(),
-          };
-          setSession(newSession);
-        } catch (error) {
-          console.error("Failed to get token claims:", error);
+    const stored = readStoredSession();
+    if (!stored?.token) {
+      setLoading(false);
+      return;
+    }
+    meRequest(stored.token)
+      .then((result) => {
+        if (result.ok && result.session) {
+          const next: AuthSession = { ...result.session, token: stored.token };
+          writeStoredSession(next);
+          setSession(next);
+        } else {
+          writeStoredSession(null);
           setSession(null);
         }
-      } else {
-        setSession(null);
-      }
-      setLoading(false);
-    });
-
-    return unsubscribe;
+      })
+      .catch(() => {
+        // Backend unreachable: keep the stored session so the app still opens,
+        // the data layer will surface the connectivity error.
+        setSession(stored);
+      })
+      .finally(() => setLoading(false));
   }, []);
 
-  const signIn = async (email: string, password: string): Promise<{ ok: boolean; error?: string }> => {
+  const signIn = useCallback(async (email: string, password: string): Promise<{ ok: boolean; error?: string }> => {
     try {
-      const userCredential: UserCredential = await signInWithEmailAndPassword(auth, email, password);
-      // The onAuthStateChanged listener will handle setting the session
-      return { ok: true };
-    } catch (error: any) {
-      let message = "Sign in failed";
-      if (error.code === "auth/user-not-found" || error.code === "auth/wrong-password" || error.code === "auth/invalid-credential") {
-        message = "Incorrect email or password.";
-      } else if (error.code === "auth/user-disabled") {
-        message = "This account has been deactivated.";
-      } else if (error.code === "auth/too-many-requests") {
-        message = "Too many failed attempts. Please try again later.";
+      const result = await loginRequest(email, password);
+      if (result.ok && result.session) {
+        writeStoredSession(result.session);
+        setSession(result.session);
+        return { ok: true };
       }
-      return { ok: false, error: message };
+      return { ok: false, error: "error" in result ? result.error : "Sign in failed" };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : "Sign in failed" };
     }
-  };
+  }, []);
 
-  const signOut = async (): Promise<void> => {
-    await firebaseSignOut(auth);
+  const signOut = useCallback(async () => {
+    writeStoredSession(null);
     setSession(null);
-  };
+  }, []);
 
-  const refreshToken = async (): Promise<void> => {
-    if (auth.currentUser) {
-      await getIdTokenResult(auth.currentUser, true);
+  const refreshToken = useCallback(async () => {
+    const stored = readStoredSession();
+    if (!stored?.token) return;
+    try {
+      const result = await meRequest(stored.token);
+      if (result.ok && result.session) {
+        const next: AuthSession = { ...result.session, token: stored.token };
+        writeStoredSession(next);
+        setSession(next);
+      }
+    } catch {
+      /* keep the current session */
     }
-  };
+  }, []);
 
   return (
     <AuthContext.Provider value={{ session, loading, signIn, signOut, refreshToken }}>
@@ -103,7 +126,7 @@ export function useAuth(): AuthContextValue {
   return context;
 }
 
-export function useSession(): Session | null {
+export function useSession(): AuthSession | null {
   return useAuth().session;
 }
 
@@ -111,9 +134,11 @@ export function useAuthLoading(): boolean {
   return useAuth().loading;
 }
 
-/** Call a Cloud Function with the current user's auth token. */
+/**
+ * Backend "function" call (kept name and shape from the Cloud Functions era so
+ * pages work unchanged). Routed by name to the API, which talks to the Python
+ * AI service and MySQL persistence.
+ */
 export async function callFunction<T>(name: string, data: unknown): Promise<T> {
-  const callable = httpsCallable(functions, name);
-  const result = await callable(data);
-  return result.data as T;
+  return fnCall<T>(name, data, currentToken());
 }

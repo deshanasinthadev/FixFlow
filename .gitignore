@@ -15,3 +15,8 @@ ui-debug.log
 backend/lib/
 workers/dist/
 .DS_Store
+# Local demo tooling and runtime data (never committed)
+.data/
+.tools/
+ai-service/.venv/
+ai-service/__pycache__/

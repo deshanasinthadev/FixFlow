@@ -74,7 +74,8 @@ export function LoginPage() {
             <span>
               <strong>Local demonstration build</strong>
               <small>
-                Backend runs on Firebase Emulators. Data is stored in Firestore. Sign-in uses Firebase Auth.
+                Backend API runs locally. Data is stored in MySQL and survives restarts.
+                Sign-in verifies against the MySQL user table.
               </small>
             </span>
           </div>
@@ -182,7 +183,7 @@ export function LoginPage() {
           </p>
         </Card>
         <p className="auth-footer">
-          Prototype environment · Firebase Emulators · Firebase Authentication
+          Demo environment · FixFlow API · MySQL persistence
         </p>
       </div>
     </div>

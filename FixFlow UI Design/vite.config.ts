@@ -68,6 +68,18 @@ export default defineConfig(({ mode, command }): UserConfig => {
       allowedHosts: process.env.FIGMA_DEV_SERVER_ALLOWED_HOSTS
         ? process.env.FIGMA_DEV_SERVER_ALLOWED_HOSTS.split(',').map((host) => host.trim())
         : true,
+      proxy: {
+        // Browser calls stay same-origin; the dev server forwards them to the
+        // backend API (and the Python AI service) so previews work everywhere.
+        '/api': {
+          target: process.env.VITE_API_PROXY || 'http://127.0.0.1:5174',
+          changeOrigin: true,
+        },
+        '/ai': {
+          target: process.env.VITE_AI_PROXY || 'http://127.0.0.1:8090',
+          changeOrigin: true,
+        },
+      },
       watch: {
         ignored: ['**/.figma/**'],
       },

@@ -1,6 +1,5 @@
 import { useEffect } from "react";
 import { AuthProvider, useSession, useAuthLoading } from "./lib/auth";
-import { initializeFirebase } from "./lib/firebase";
 import { LOGIN_PATH, navigate as go, useRoute, type Route } from "./app/router";
 import { AppShell } from "./components/layout/AppShell";
 import { navGroups } from "./app/navigation";
@@ -14,9 +13,29 @@ import { RepairDetailPage } from "./modules/repairs/RepairDetailPage";
 import { PortalPage } from "./modules/portal/PortalPage";
 import { AIAssistantPage } from "./modules/ai/AIAssistantPage";
 import { AIDiagnosisPage } from "./modules/ai/AIDiagnosisPage";
-
-// Initialize Firebase on app load
-initializeFirebase();
+import { POSPage } from "./modules/pos/POSPage";
+import { SalesPage } from "./modules/sales/SalesPage";
+import {
+  AuditPage,
+  BranchesPage,
+  ClaimsPage,
+  CustomersPage,
+  DevicesPage,
+  ExpensesPage,
+  FinancePage,
+  InventoryPage,
+  InvoicesPage,
+  MovementsPage,
+  NotificationsPage,
+  PaymentsPage,
+  PurchaseOrdersPage,
+  ReportsPage,
+  ReturnsPage,
+  SettingsPage,
+  StaffPage,
+  SuppliersPage,
+  WarrantiesPage,
+} from "./modules/records/RecordPages";
 
 import { StoreProvider } from "./app/store";
 
@@ -77,6 +96,59 @@ function renderPage(route: Route, role: string) {
       if (route.path === "/ai/assistant") return <AIAssistantPage />;
       if (route.path === "/ai/diagnosis") return <AIDiagnosisPage />;
       return <NotFound path={route.path} />;
+
+    case "pos":
+      return <POSPage />;
+
+    case "sales":
+      return <SalesPage />;
+
+    case "inventory":
+      return route.path === "/inventory/movements" ? <MovementsPage /> : <InventoryPage />;
+
+    case "purchasing":
+      if (route.path === "/purchasing/suppliers") return <SuppliersPage />;
+      if (route.path === "/purchasing/orders") return <PurchaseOrdersPage />;
+      return <NotFound path={route.path} />;
+
+    case "customers":
+      return <CustomersPage />;
+
+    case "devices":
+      return <DevicesPage />;
+
+    case "finance":
+      return route.path === "/finance/expenses" ? <ExpensesPage /> : <FinancePage />;
+
+    case "invoices":
+      return <InvoicesPage />;
+
+    case "payments":
+      return <PaymentsPage />;
+
+    case "refunds":
+      return <ReturnsPage />;
+
+    case "warranties":
+      return route.path === "/warranties/claims" ? <ClaimsPage /> : <WarrantiesPage />;
+
+    case "reports":
+      return <ReportsPage />;
+
+    case "notifications":
+      return <NotificationsPage />;
+
+    case "branches":
+      return <BranchesPage />;
+
+    case "staff":
+      return <StaffPage />;
+
+    case "audit":
+      return <AuditPage />;
+
+    case "settings":
+      return <SettingsPage />;
 
     default:
       return <PlannedRoute path={route.path} role={role} />;

@@ -37,6 +37,28 @@ export function AIAssistantPage() {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
+  // Load persisted chat history from MySQL (via the backend API).
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const result = await callFunction<{ ok: boolean; messages?: ChatMessage[] }>("getAiChatHistory", {});
+        if (!cancelled && result.ok && Array.isArray(result.messages) && result.messages.length > 0) {
+          setMessages((prev) => [...prev, ...result.messages!]);
+        }
+      } catch {
+        /* history is optional — chat still works without it */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const persistMessage = (message: ChatMessage) => {
+    void callFunction("saveAiChatMessage", { role: message.role, content: message.content }).catch(() => undefined);
+  };
+
   const sendMessage = async () => {
     if (!input.trim() || busy) return;
 
@@ -48,6 +70,7 @@ export function AIAssistantPage() {
     };
 
     setMessages((prev) => [...prev, userMessage]);
+    persistMessage(userMessage);
     const currentInput = input;
     setInput("");
     setBusy(true);
@@ -94,6 +117,7 @@ Guidelines:
           timestamp: new Date().toISOString(),
         };
         setMessages((prev) => [...prev, assistantMessage]);
+        persistMessage(assistantMessage);
       } else {
         throw new Error(result.error || "AI request failed");
       }

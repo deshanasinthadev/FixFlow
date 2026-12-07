@@ -41,55 +41,56 @@ export const STAFF_NAV: NavGroup[] = [
   {
     label: "Point of Sale",
     items: [
-      { label: "POS", path: "/pos", icon: "cart", permission: "pos.access", planned: true, phase: 2 },
-      { label: "Sales History", path: "/sales", icon: "sale", permission: "pos.access", planned: true, phase: 2 },
+      { label: "POS", path: "/pos", icon: "cart", permission: "pos.access" },
+      { label: "Sales History", path: "/sales", icon: "sale", permission: "pos.access" },
     ],
   },
   {
     label: "Inventory",
     items: [
-      { label: "Inventory", path: "/inventory", icon: "box", permission: "inventory.view", planned: true, phase: 2 },
-      { label: "Stock Movements", path: "/inventory/movements", icon: "package", permission: "inventory.view", planned: true, phase: 2 },
+      { label: "Inventory", path: "/inventory", icon: "box", permission: "inventory.view" },
+      { label: "Stock Movements", path: "/inventory/movements", icon: "package", permission: "inventory.view" },
     ],
   },
   {
     label: "Purchasing",
     items: [
-      { label: "Suppliers", path: "/purchasing/suppliers", icon: "truck", permission: "purchasing.view", planned: true, phase: 2 },
-      { label: "Purchase Orders", path: "/purchasing/orders", icon: "file", permission: "purchasing.view", planned: true, phase: 2 },
+      { label: "Suppliers", path: "/purchasing/suppliers", icon: "truck", permission: "purchasing.view" },
+      { label: "Purchase Orders", path: "/purchasing/orders", icon: "file", permission: "purchasing.view" },
     ],
   },
   {
     label: "Customers",
     items: [
-      { label: "Customers", path: "/customers", icon: "users", permission: "customers.view", planned: true, phase: 3 },
-      { label: "Devices", path: "/devices", icon: "laptop", permission: "devices.view", planned: true, phase: 3 },
+      { label: "Customers", path: "/customers", icon: "users", permission: "customers.view" },
+      { label: "Devices", path: "/devices", icon: "laptop", permission: "devices.view" },
     ],
   },
   {
     label: "Finance",
     items: [
-      { label: "Finance", path: "/finance", icon: "wallet", permission: "finance.view", planned: true, phase: 3 },
-      { label: "Expenses", path: "/finance/expenses", icon: "receipt", permission: "finance.expenses", planned: true, phase: 3 },
+      { label: "Finance", path: "/finance", icon: "wallet", permission: "finance.view" },
+      { label: "Expenses", path: "/finance/expenses", icon: "receipt", permission: "finance.expenses" },
     ],
   },
   {
     label: "Invoices",
     items: [
-      { label: "Invoices", path: "/invoices", icon: "file", permission: "invoices.view", planned: true, phase: 3 },
-      { label: "Payments", path: "/payments", icon: "card", permission: "payments.view", planned: true, phase: 3 },
+      { label: "Invoices", path: "/invoices", icon: "file", permission: "invoices.view" },
+      { label: "Payments", path: "/payments", icon: "card", permission: "payments.view" },
+      { label: "Returns & Refunds", path: "/refunds", icon: "transfer", permission: "payments.view" },
     ],
   },
   {
     label: "Warranties",
     items: [
-      { label: "Warranties", path: "/warranties", icon: "shield", permission: "warranties.view", planned: true, phase: 3 },
-      { label: "Warranty Claims", path: "/warranties/claims", icon: "alert", permission: "warranties.view", planned: true, phase: 3 },
+      { label: "Warranties", path: "/warranties", icon: "shield", permission: "warranties.view" },
+      { label: "Warranty Claims", path: "/warranties/claims", icon: "alert", permission: "warranties.view" },
     ],
   },
   {
     label: "Reports",
-    items: [{ label: "Reports", path: "/reports", icon: "chart", permission: "reports.view", planned: true, phase: 4 }],
+    items: [{ label: "Reports", path: "/reports", icon: "chart", permission: "reports.view" }],
   },
   {
     label: "AI Assistant",
@@ -100,22 +101,22 @@ export const STAFF_NAV: NavGroup[] = [
   },
   {
     label: "Notifications",
-    items: [{ label: "Notifications", path: "/notifications", icon: "bell", permission: "notifications.view", planned: true, phase: 4 }],
+    items: [{ label: "Notifications", path: "/notifications", icon: "bell", permission: "notifications.view" }],
   },
   {
     label: "Branches",
-    items: [{ label: "Branches", path: "/branches", icon: "branch", permission: "branches.view", planned: true, phase: 4 }],
+    items: [{ label: "Branches", path: "/branches", icon: "branch", permission: "branches.view" }],
   },
   {
     label: "Staff and Permissions",
     items: [
-      { label: "Staff and Permissions", path: "/staff", icon: "team", permission: "users.view", planned: true, phase: 4 },
-      { label: "Audit Logs", path: "/audit", icon: "history", permission: "audit.view", planned: true, phase: 4 },
+      { label: "Staff and Permissions", path: "/staff", icon: "team", permission: "users.view" },
+      { label: "Audit Logs", path: "/audit", icon: "history", permission: "audit.view" },
     ],
   },
   {
     label: "Settings",
-    items: [{ label: "Settings", path: "/settings", icon: "settings", permission: "settings.view", planned: true, phase: 4 }],
+    items: [{ label: "Settings", path: "/settings", icon: "settings", permission: "settings.view" }],
   },
 ];
 
@@ -124,10 +125,10 @@ export const PORTAL_NAV: NavGroup[] = [
     label: "My account",
     items: [
       { label: "Overview", path: "/portal", icon: "grid", permission: "portal.access" },
-      { label: "My Repairs", path: "/portal/repairs", icon: "tool", permission: "portal.access", planned: true, phase: 4 },
-      { label: "Estimates", path: "/portal/estimates", icon: "file", permission: "portal.approve_estimate", planned: true, phase: 4 },
-      { label: "Invoices", path: "/portal/invoices", icon: "receipt", permission: "portal.access", planned: true, phase: 4 },
-      { label: "Warranties", path: "/portal/warranties", icon: "shield", permission: "portal.claim_warranty", planned: true, phase: 4 },
+      { label: "My Repairs", path: "/portal/repairs", icon: "tool", permission: "portal.access" },
+      { label: "Estimates", path: "/portal/estimates", icon: "file", permission: "portal.approve_estimate" },
+      { label: "Invoices", path: "/portal/invoices", icon: "receipt", permission: "portal.access" },
+      { label: "Warranties", path: "/portal/warranties", icon: "shield", permission: "portal.claim_warranty" },
     ],
   },
 ];
