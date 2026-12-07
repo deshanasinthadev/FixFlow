@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Icon } from '../../components/Icon'
 import { useDb, useQuery } from '../../db/store'
 import { formatLKR } from '../../lib/format'
@@ -19,7 +19,7 @@ const METHOD_LABEL: Record<string, string> = {
  */
 export function SalesPage({ branchId, actorId, canRefund }: { branchId: string; actorId: string; canRefund: boolean }) {
   const { db, bump } = useDb()
-  const { data, loading } = useQuery(
+  const { data, loading, error: loadError } = useQuery(
     async (d) => ({
       sales: await d.sales.list({ branchId }),
       refunds: await d.refunds.list(),
@@ -34,8 +34,11 @@ export function SalesPage({ branchId, actorId, canRefund }: { branchId: string; 
   const [restoreStock, setRestoreStock] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [query, setQuery] = useState('')
+  const refundRequest = useRef<{ signature: string; key: string } | undefined>(undefined)
 
   const sales = data?.sales ?? []
+  const visibleSales = sales.filter((sale) => [sale.receiptNumber, sale.customerName, sale.paymentMethod].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
   const refundsBySale = useMemo(() => {
     const map = new Map<string, number>()
     for (const refund of data?.refunds ?? []) {
@@ -62,12 +65,16 @@ export function SalesPage({ branchId, actorId, canRefund }: { branchId: string; 
     setBusy(true)
     setError('')
     try {
-      await db.sales.refund(selected.id, {
+      const payload = {
         amount: amount === '' ? undefined : Math.round((Number(amount) || 0) * 100),
         reason,
         approvedBy: actorId,
         restoreStock,
-      })
+      }
+      const signature = JSON.stringify([selected.id,payload])
+      if (refundRequest.current?.signature !== signature) refundRequest.current = { signature, key: crypto.randomUUID() }
+      await db.sales.refund(selected.id, { ...payload, requestKey: refundRequest.current.key })
+      refundRequest.current = undefined
       setRefunding(false)
       setAmount('')
       setReason('')
@@ -86,12 +93,14 @@ export function SalesPage({ branchId, actorId, canRefund }: { branchId: string; 
       <div className="card-head table-title">
         <div><h2>Sales</h2><p>{sales.length} recorded at this branch</p></div>
       </div>
-      {sales.length === 0
-        ? <p className="muted">No sales recorded yet. Complete a sale at the POS and it will appear here.</p>
+      {loadError && <p role="alert" className="danger-text">{loadError}</p>}
+      <label>Search sales<input value={query} onChange={(event) => setQuery(event.target.value)}/></label>
+      {visibleSales.length === 0
+        ? <p className="muted">No sales match this search.</p>
         : <div className="table-wrap"><table>
             <thead><tr><th>Receipt</th><th>Customer</th><th>Method</th><th>Total</th><th>Refunded</th><th>When</th></tr></thead>
             <tbody>
-              {sales.map((sale) => {
+              {visibleSales.map((sale) => {
                 const back = refundsBySale.get(sale.id) ?? 0
                 return <tr key={sale.id} className={sale.id === selectedId ? 'row-selected' : ''} onClick={() => select(sale)} style={{ cursor: 'pointer' }}>
                   <td><strong>{sale.receiptNumber}</strong></td>

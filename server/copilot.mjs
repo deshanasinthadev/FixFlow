@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { transaction } from './database.mjs'
 import { createRepair, validateIntake } from './repair-intake.mjs'
-import { detectLanguage, diagnosticTurn, intent, say } from './copilot-language.mjs'
+import { detectLanguage, deviceCategory, diagnosticTurn, intent, say } from './copilot-language.mjs'
 import { advanceRepair, stages } from './repair-progress.mjs'
+import { rankedTechnicians } from './technician-allocation.mjs'
+import { financialReport } from './finance.mjs'
 
 const json = (value) => typeof value === 'string' ? JSON.parse(value) : value
 const uuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'
@@ -51,21 +53,49 @@ export async function predictDevice(origin, device, fetcher = fetch) {
 
 async function readCopilot(connection, request, language, role, ownership, values) {
   const activity = intent(request)
-  if (activity === 'repairs') {
+  if (activity === 'allocation') {
+    if (role !== 'admin') return { text: say('forbidden', language) }
+    const category = deviceCategory(request) ?? 'laptop'
+    const skills = ['motherboard', 'power', 'charging', 'display', 'software', 'data recovery'].filter((skill) =>
+      request.toLowerCase().includes(skill))
+    const minutes = Number(request.match(/\b([1-9][0-9]{0,3})\s*(?:minutes?|mins?)\b/i)?.[1] ?? 75)
+    if (minutes > 1440) return { text: 'Enter an estimate from 1 to 1440 minutes.' }
+    const [selected] = await rankedTechnicians(connection, { category, skills, minutes })
+    const description = minutes + '-minute ' + category + ' job' + (skills.length ? ' requiring ' + skills.join(', ') : '')
+    return { kind: 'allocation', text: selected ?
+      'Recommended technician for a ' + description + ': ' + selected.name + '. Projected load: ' + selected.projected + ' of ' + selected.capacity + ' minutes.' :
+      'No available technician has matching skills and capacity for a ' + description + '.' }
+  }
+  if (activity === 'sales-rank') {
+    if (role !== 'admin') return { text: say('forbidden', language) }
+    const [rows] = await connection.query(`SELECT l.name AS source_title,
+      CONCAT(l.sku,' · ',SUM(l.quantity),' units sold') AS excerpt
+      FROM operation_sale_lines l JOIN operation_sales s ON s.id=l.sale_id
+      WHERE s.created_at>=DATE_FORMAT(UTC_DATE(),'%Y-%m-01') AND l.is_service=FALSE
+      AND NOT EXISTS (SELECT 1 FROM operation_refunds r WHERE r.sale_id=s.id AND r.restocked=TRUE)
+      GROUP BY l.part_id,l.name,l.sku ORDER BY SUM(l.quantity) DESC,l.name LIMIT 10`)
+    return { text: 'Top-selling products this month (UTC). Fully restocked returns are excluded.', kind: 'sales-rank', rows }
+  }
+  if (activity === 'repairs' || activity === 'overdue-repairs') {
+    const overdue = activity === 'overdue-repairs'
     const reference = request.match(new RegExp(uuid, 'i'))?.[0]
+    const requestedStage = /pending repairs/i.test(request) ? 'received' : /similar completed repairs/i.test(request) ? 'completed' : null
+    const similarCategory = requestedStage === 'completed' ? deviceCategory(request) : null
     const [rows] = await connection.execute(`SELECT j.id,j.status,d.brand,d.model,
       a.display_name AS technician,deadline.expected_at,(SELECT MAX(e.created_at) FROM repair_events e WHERE e.repair_id=j.id) AS latest_update,
       i.total_minor-COALESCE((SELECT SUM(p.amount_minor) FROM invoice_payments p WHERE p.invoice_id=i.id),0) AS outstanding_minor
       FROM repair_jobs j JOIN repair_devices d ON d.id=j.device_id LEFT JOIN accounts a ON a.id=j.technician_id
       LEFT JOIN repair_invoices i ON i.repair_id=j.id
       LEFT JOIN repair_deadlines deadline ON deadline.repair_id=j.id
-      WHERE ${ownership}${reference ? ' AND j.id=?' : ''} ORDER BY j.created_at DESC LIMIT 10`,
-    reference ? [...values, reference] : values)
+      WHERE ${ownership}${reference ? ' AND j.id=?' : ''}${requestedStage ? ' AND j.status=?' : ''}${similarCategory ? ' AND d.category=?' : ''}
+      ${overdue ? "AND j.status NOT IN ('completed','collected','cancelled') AND deadline.expected_at<UTC_TIMESTAMP(3)" : ''}
+      ORDER BY ${overdue ? 'deadline.expected_at' : 'j.created_at DESC'} LIMIT ${requestedStage === 'received' ? 100 : 10}`,
+    [...values, ...(reference ? [reference] : []), ...(requestedStage ? [requestedStage] : []), ...(similarCategory ? [similarCategory] : [])])
     const ids = rows.map((row) => row.id)
     const [events] = ids.length ? await connection.execute(`SELECT repair_id,status,created_at FROM repair_events
       WHERE repair_id IN (${ids.map(() => '?').join(',')}) ORDER BY id DESC LIMIT 100`, ids) : [[]]
     return {
-      text: say('repairs', language), kind: 'repairs',
+      text: overdue ? 'Overdue repairs visible to your account.' : say('repairs', language), kind: 'repairs',
       rows: rows.map(({ technician, ...row }) => ({
         ...row, ...(role !== 'customer' && { technician }),
         timeline: events.filter((event) => event.repair_id === row.id).reverse(),
@@ -74,33 +104,44 @@ async function readCopilot(connection, request, language, role, ownership, value
   }
   if (activity === 'inventory') {
     if (role === 'customer') return { text: say('forbidden', language) }
-    const low = /low.stock|restock/i.test(request)
+    const low = /low(?:\s+in)?[ -]stock|restock|reorder/i.test(request)
     const phrase = request.replace(/^(?:find (?:a )?spare part|(?:part|stock|inventory)[: ]*|do we have)\s*/i, '')
       .replace(/\s+in stock[?. ]*$/i, '').trim().slice(0, 100)
-    const [rows] = low
-      ? await connection.query('SELECT sku,name,quantity,reorder_level,unit_price_minor FROM inventory_parts WHERE quantity<=reorder_level ORDER BY quantity LIMIT 15')
-      : await connection.execute(`SELECT sku,name,quantity,reorder_level,unit_price_minor FROM inventory_parts
-          WHERE LOCATE(LOWER(?),LOWER(CONCAT(sku,' ',name)))>0 ORDER BY name LIMIT 15`, [phrase === request ? '' : phrase])
+    const [rows] = await connection.execute(`SELECT p.sku,p.name,p.quantity,p.reorder_level,p.unit_price_minor
+      FROM inventory_parts p LEFT JOIN product_details d ON d.part_id=p.id
+      WHERE COALESCE(d.archived,FALSE)=FALSE AND COALESCE(d.is_service,FALSE)=FALSE AND
+      ${low ? 'p.quantity<=p.reorder_level ORDER BY p.quantity,p.name' :
+        "LOCATE(LOWER(?),LOWER(CONCAT_WS(' ',p.sku,p.name,d.barcode)))>0 ORDER BY p.name"} LIMIT 15`, low ? [] : [phrase === request ? '' : phrase])
     return { text: say('inventory', language), kind: 'inventory', rows }
   }
   if (activity === 'report') {
+    if (role === 'technician' && /workload/i.test(request) && !/business|revenue/i.test(request)) {
+      const [[load]] = await connection.execute(`SELECT COUNT(*) AS active_jobs,COALESCE(SUM(COALESCE(a.duration_minutes,60)),0) AS estimated_minutes
+        FROM repair_jobs j LEFT JOIN repair_assignments a
+          ON a.id=(SELECT MAX(recent.id) FROM repair_assignments recent WHERE recent.repair_id=j.id)
+        WHERE j.technician_id=? AND j.status NOT IN ('completed','collected','cancelled')`, values)
+      const jobs = await readCopilot(connection, 'Show assigned repair jobs', language, role, ownership, values)
+      return { ...jobs, text: 'Your workload is ' + load.active_jobs + ' active jobs with ' + load.estimated_minutes + ' estimated minutes.' }
+    }
     if (role !== 'admin') return { text: say('forbidden', language) }
-    const period = /month/i.test(request) ? 'month' : /week/i.test(request) ? 'week' : 'today'
-    const start = { today: 'UTC_DATE()', week: 'UTC_DATE()-INTERVAL 6 DAY', month: 'DATE_FORMAT(UTC_DATE(),\'%Y-%m-01\')' }[period]
-    const [[totals]] = await connection.query(`SELECT
-      (SELECT COUNT(*) FROM repair_jobs WHERE created_at>=${start}) AS received,
-      (SELECT COUNT(DISTINCT repair_id) FROM repair_events WHERE status='completed' AND created_at>=${start}) AS completed,
-      (SELECT COUNT(*) FROM repair_jobs WHERE status<>'completed') AS pending,
+    const period = /year/i.test(request) ? 'year' : /month/i.test(request) ? 'month' : /week/i.test(request) ? 'week' : 'today'
+    const financial = await financialReport(connection, period)
+    const [[totals]] = await connection.execute(`SELECT
+      (SELECT COUNT(*) FROM repair_jobs WHERE created_at>=?) AS received,
+      (SELECT COUNT(DISTINCT repair_id) FROM repair_events WHERE status='completed' AND created_at>=?) AS completed,
+      (SELECT COUNT(*) FROM repair_jobs WHERE status NOT IN ('completed','collected','cancelled')) AS pending,
       (SELECT COUNT(*) FROM repair_deadlines d JOIN repair_jobs j ON j.id=d.repair_id
-        WHERE j.status<>'completed' AND d.expected_at<UTC_TIMESTAMP(3)) AS overdue,
-      (SELECT COALESCE(SUM(amount_minor),0) FROM invoice_payments WHERE created_at>=${start}) AS revenue,
-      (SELECT COALESCE(SUM(i.total_minor-COALESCE((SELECT SUM(p.amount_minor) FROM invoice_payments p WHERE p.invoice_id=i.id),0)),0) FROM repair_invoices i) AS outstanding,
-      (SELECT COUNT(*) FROM inventory_parts WHERE quantity<=reorder_level) AS low_stock`)
+        WHERE j.status NOT IN ('completed','collected','cancelled') AND d.expected_at<UTC_TIMESTAMP(3)) AS overdue,
+      (SELECT COUNT(*) FROM inventory_parts p LEFT JOIN product_details d ON d.part_id=p.id
+        WHERE p.quantity<=p.reorder_level AND COALESCE(d.is_service,FALSE)=FALSE AND COALESCE(d.archived,FALSE)=FALSE) AS low_stock`,
+    [financial.from, financial.from])
     const [workload] = await connection.query(`SELECT a.display_name,COUNT(j.id) AS active_jobs,COALESCE(c.available,FALSE) AS available
-      FROM accounts a LEFT JOIN repair_jobs j ON j.technician_id=a.id AND j.status<>'completed'
+      FROM accounts a LEFT JOIN repair_jobs j ON j.technician_id=a.id AND j.status NOT IN ('completed','collected','cancelled')
       LEFT JOIN technician_capacity c ON c.technician_id=a.id
       WHERE a.active=TRUE AND a.role='technician' GROUP BY a.id,a.display_name,c.available ORDER BY active_jobs DESC LIMIT 15`)
-    return { text: say('report', language), kind: 'report', period, totals, workload }
+    return { text: say('report', language), kind: 'report', period, workload,
+      totals: { ...totals, revenue: financial.total.revenue, outstanding: financial.outstanding,
+        expenses: financial.total.expenses, profit: financial.total.profit } }
   }
   if (activity === 'knowledge') {
     const [sources] = await connection.execute(`SELECT source_title,excerpt FROM copilot_knowledge
@@ -246,8 +287,8 @@ export async function handleCopilot({ db, user, url, method, readBody, field, er
       reply = answer ? { text: answer, kind: 'provider' } : { text: say('unavailable', language) }
     } else reply = await readCopilot(connection, request, language, user.role, ownership, values)
     await add('user', { text: request })
-    const live = ['repairs', 'inventory', 'report', 'knowledge'].includes(reply.kind)
-    await add('assistant', live ? { text: reply.text } : reply)
+    const live = ['repairs', 'inventory', 'report', 'knowledge', 'allocation', 'sales-rank'].includes(reply.kind)
+    await add('assistant', live ? { text: reply.kind === 'allocation' ? 'Ask again to refresh the technician recommendation.' : reply.text } : reply)
     await connection.execute('UPDATE copilot_conversations SET context=?,title=?,updated_at=CURRENT_TIMESTAMP(3) WHERE id=?',
       [JSON.stringify({ ...next, language }), chat.title === 'New conversation' ? Array.from(request).slice(0, 95).join('') : chat.title, id])
     const transcript = await messages(connection, id)

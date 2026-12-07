@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useDb, useQuery } from '../../db/store'
 import { formatLKR, formatDate } from '../../lib/format'
 import { downloadText, stamp } from '../../lib/download'
 import { toCsv } from '../../csv/pipeline'
 import { purchaseQuantityReceived } from '../../domain/calculations'
-import type { PurchaseOrder, PurchaseOrderStatus } from '../../domain/types'
+import type { PurchaseOrder, PurchaseOrderStatus, Supplier } from '../../domain/types'
+import type { ConnectedApi } from '../../app/connected-data'
 
 const STATUS_LABEL: Record<PurchaseOrderStatus, string> = {
   draft: 'Draft',
@@ -33,9 +34,10 @@ const STATUS_TONE: Record<PurchaseOrderStatus, string> = {
  * the list is not stock. Nothing here shows an ordered quantity as available,
  * and the only control that changes a shelf count is Record delivery.
  */
-export function PurchasingPage({ branchId, actorId }: {
+export function PurchasingPage({ branchId, actorId, api }: {
   branchId: string
   actorId: string
+  api?: ConnectedApi
 }) {
   const { db, bump } = useDb()
   const [tab, setTab] = useState<'orders' | 'suppliers'>('orders')
@@ -48,6 +50,12 @@ export function PurchasingPage({ branchId, actorId }: {
   const [supContact, setSupContact] = useState('')
   const [supPhone, setSupPhone] = useState('')
   const [supEmail, setSupEmail] = useState('')
+  const [editingSupplier, setEditingSupplier] = useState<Supplier>()
+  const [orderQuery, setOrderQuery] = useState('')
+  const [supplierQuery, setSupplierQuery] = useState('')
+  const [orderStatus, setOrderStatus] = useState('')
+  const [selectedOrder, setSelectedOrder] = useState('')
+  const deliveryRequest = useRef<{ signature: string; key: string }>(undefined)
 
   // order
   const [orderSupplier, setOrderSupplier] = useState('')
@@ -55,7 +63,7 @@ export function PurchasingPage({ branchId, actorId }: {
     { productId: '', quantity: '1', unitCost: '' },
   ])
 
-  const { data, loading } = useQuery(
+  const { data, loading, error: loadError } = useQuery(
     async (d) => ({
       orders: await d.purchaseOrders.list({ branchId }),
       suppliers: await d.suppliers.list(),
@@ -76,6 +84,9 @@ export function PurchasingPage({ branchId, actorId }: {
     () => new Map(products.map((p) => [p.id, `${p.sku} — ${p.name}`])),
     [products],
   )
+  const visibleOrders = orders.filter((order) => (!orderStatus || order.status === orderStatus) &&
+    [order.poNumber,order.supplierInvoiceNumber,supplierLabel.get(order.supplierId)].join(' ').toLowerCase().includes(orderQuery.trim().toLowerCase()))
+  const activeOrder = orders.find((order) => order.id === selectedOrder)
 
   const outstandingValue = useMemo(
     () => orders
@@ -93,26 +104,29 @@ export function PurchasingPage({ branchId, actorId }: {
       await action()
       setDone(label)
       bump()
+      return true
     } catch (err) {
       setError(err instanceof Error ? err.message : 'That could not be done.')
+      return false
     } finally {
       setBusy(false)
     }
   }
 
-  const cents = (rupees: string) => {
-    const n = Number(rupees.replace(/[^0-9.]/g, ''))
-    return Number.isFinite(n) ? Math.round(n * 100) : 0
-  }
+  const cents = (rupees: string) => /^\d+(\.\d{1,2})?$/.test(rupees.replaceAll(',', '').trim()) ?
+    Math.round(Number(rupees.replaceAll(',', '').trim()) * 100) : NaN
 
   const addSupplier = () => {
     if (!supName.trim()) { setError('A supplier needs a name.'); return }
-    return run('Supplier saved.', () => db.suppliers.create({
+    const fields = {
       name: supName.trim(),
       contactPerson: supContact.trim(),
       phone: supPhone.trim(),
       email: supEmail.trim(),
-    })).then(() => { setSupName(''); setSupContact(''); setSupPhone(''); setSupEmail('') })
+    }
+    return run('Supplier saved.', () => api && editingSupplier ?
+      api('/api/suppliers/' + editingSupplier.id, { ...editingSupplier, ...fields }) : db.suppliers.create(fields))
+      .then((saved) => { if (saved) { setSupName(''); setSupContact(''); setSupPhone(''); setSupEmail(''); setEditingSupplier(undefined) } })
   }
 
   const raiseOrder = () => {
@@ -134,7 +148,7 @@ export function PurchasingPage({ branchId, actorId }: {
         // supplier never hears about, and the shelf never moves either way.
         await db.purchaseOrders.send(order.id, actorId)
       }),
-    ).then(() => setLines([{ productId: '', quantity: '1', unitCost: '' }]))
+    ).then((saved) => { if (saved) setLines([{ productId: '', quantity: '1', unitCost: '' }]) })
   }
 
   const receive = (order: PurchaseOrder) => {
@@ -162,8 +176,12 @@ export function PurchasingPage({ branchId, actorId }: {
 
     if (!received.length) { setError('No lines matched. Use the exact part name, e.g. "DC charging jack=4".'); return }
 
+    const signature = JSON.stringify([order.id, received])
+    if (deliveryRequest.current?.signature !== signature) deliveryRequest.current = { signature, key: crypto.randomUUID() }
+    const requestKey = deliveryRequest.current.key
     return run('Goods received and stock updated.', () =>
-      db.purchaseOrders.receiveGoods(order.id, { lines: received, actorId }))
+      db.purchaseOrders.receiveGoods(order.id, { lines: received, actorId, requestKey }))
+      .then((saved) => { if (saved) deliveryRequest.current = undefined })
   }
 
   const exportCsv = () => {
@@ -190,6 +208,7 @@ export function PurchasingPage({ branchId, actorId }: {
       </div>
 
       {error && <div className="card"><p className="danger-text" role="alert">{error}</p></div>}
+      {loadError && <p className="danger-text" role="alert">{loadError}</p>}
       {done && <div className="card"><p className="success-text" role="status">{done}</p></div>}
 
       {tab === 'orders' && <>
@@ -206,7 +225,7 @@ export function PurchasingPage({ branchId, actorId }: {
             <label>Supplier
               <select className="filter-select" value={orderSupplier} onChange={(e) => setOrderSupplier(e.target.value)}>
                 <option value="">Select…</option>
-                {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                    {suppliers.filter((s) => !s.archived).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
             </label>
           </div>
@@ -267,22 +286,43 @@ export function PurchasingPage({ branchId, actorId }: {
           </div>
 
           {loading && <p className="muted"><span className="spinner" aria-hidden="true" />Loading orders…</p>}
+          <div className="form-actions">
+            <label>Search purchases<input value={orderQuery} onChange={(event) => setOrderQuery(event.target.value)}/></label>
+            <label>Purchase status<select value={orderStatus} onChange={(event) => setOrderStatus(event.target.value)}>
+              <option value="">All statuses</option>{Object.entries(STATUS_LABEL).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+          </div>
+          {activeOrder && <section className="card"><h3>{activeOrder.poNumber} details</h3>
+            {activeOrder.items.map((item) => <p key={item.id}>{item.productName} · {item.quantityReceived} of {item.quantityOrdered} · {formatLKR(item.unitCost)} each</p>)}
+            {activeOrder.due !== undefined && <p>Paid {formatLKR(activeOrder.paid ?? 0)} · Due {formatLKR(activeOrder.due)}</p>}
+            {api && (activeOrder.due ?? 0) > 0 && <form className="form-grid" onSubmit={(event) => {
+              event.preventDefault()
+              const fields = Object.fromEntries(new FormData(event.currentTarget))
+              void run('Purchase payment recorded.', () => api('/api/purchases/' + activeOrder.id + '/pay',
+                { ...fields, amount: cents(String(fields.amount)) }))
+            }}><label>Purchase payment (Rs.)<input name="amount" type="number" min="0.01" step="0.01" required /></label>
+              <label>Payment method<select name="method"><option value="cash">Cash</option><option value="card">Card</option><option value="bank_transfer">Bank transfer</option><option value="other">Other</option></select></label>
+              <label>Payment reference<input name="reference" required maxLength={100}/></label>
+              <button className="btn primary" disabled={busy}>Record supplier payment</button>
+            </form>}
+            <button className="btn secondary" onClick={() => window.print()}>Print purchase order</button>
+            <button className="btn secondary" onClick={() => setSelectedOrder('')}>Close order</button>
+          </section>}
 
           <div className="table-wrap">
             <table>
               <thead><tr><th>Order</th><th>Supplier</th><th>Raised</th><th>Lines</th><th>Value</th><th>Status</th><th/></tr></thead>
               <tbody>
-                {orders.length === 0 && (
+                {visibleOrders.length === 0 && (
                   <tr><td colSpan={7} className="muted">
                     {loading ? 'Loading…' : 'No orders raised for this branch yet.'}
                   </td></tr>
                 )}
-                {orders.map((order) => {
+                {visibleOrders.map((order) => {
                   const ordered = order.items.reduce((sum, item) => sum + item.quantityOrdered, 0)
                   const received = purchaseQuantityReceived(order.items)
                   const receivable = order.status === 'sent' || order.status === 'partially_received'
                   return <tr key={order.id}>
-                    <td><strong>{order.poNumber}</strong>{order.supplierInvoiceNumber && <><br/><small className="muted">inv. {order.supplierInvoiceNumber}</small></>}</td>
+                    <td><button className="btn ghost" onClick={() => setSelectedOrder(order.id)}>{order.poNumber}</button>{order.supplierInvoiceNumber && <><br/><small className="muted">inv. {order.supplierInvoiceNumber}</small></>}</td>
                     <td>{supplierLabel.get(order.supplierId) ?? order.supplierId}</td>
                     <td>{formatDate(order.createdAt)}</td>
                     <td>{received} of {ordered} received</td>
@@ -290,6 +330,7 @@ export function PurchasingPage({ branchId, actorId }: {
                     <td><span className={`badge ${STATUS_TONE[order.status]}`}>{STATUS_LABEL[order.status]}</span></td>
                     <td>
                       <div className="form-actions">
+                        {order.status === 'draft' && <button className="btn secondary" disabled={busy} onClick={() => void run('Order marked sent.', () => db.purchaseOrders.send(order.id, actorId))}>Mark sent</button>}
                         {receivable && (
                           <button className="btn" disabled={busy} onClick={() => void receive(order)}>Record delivery</button>
                         )}
@@ -316,7 +357,7 @@ export function PurchasingPage({ branchId, actorId }: {
       {tab === 'suppliers' && <>
         <div className="card" style={{ marginBottom: 14 }}>
           <div className="card-head table-title">
-            <div><h2>Add a supplier</h2><p>Who this branch buys stock from</p></div>
+            <div><h2>{editingSupplier ? 'Edit supplier' : 'Add a supplier'}</h2><p>Who this branch buys stock from</p></div>
           </div>
           <div className="form-actions">
             <label>Name
@@ -339,18 +380,26 @@ export function PurchasingPage({ branchId, actorId }: {
           <div className="card-head table-title">
             <div><h2>Suppliers</h2><p>{suppliers.length} on file</p></div>
           </div>
+          <label>Search suppliers<input value={supplierQuery} onChange={(event) => setSupplierQuery(event.target.value)}/></label>
           <div className="table-wrap">
             <table>
               <thead><tr><th>Name</th><th>Contact</th><th>Phone</th><th>Email</th><th>Orders</th></tr></thead>
               <tbody>
                 {suppliers.length === 0 && <tr><td colSpan={5} className="muted">No suppliers added yet.</td></tr>}
-                {suppliers.map((supplier) => (
+                {suppliers.filter((supplier) => [supplier.name,supplier.contactPerson,supplier.email].join(' ').toLowerCase().includes(supplierQuery.trim().toLowerCase())).map((supplier) => (
                   <tr key={supplier.id}>
                     <td><strong>{supplier.name}</strong></td>
                     <td>{supplier.contactPerson || '—'}</td>
                     <td>{supplier.phone || '—'}</td>
                     <td>{supplier.email || '—'}</td>
-                    <td>{orders.filter((o) => o.supplierId === supplier.id).length}</td>
+                    <td><button className="btn ghost" onClick={() => { setOrderQuery(supplier.name); setTab('orders') }}>{orders.filter((o) => o.supplierId === supplier.id).length} orders</button>
+                      {api && <><p>Due {formatLKR(supplier.balancePayable)}</p><button className="btn secondary" onClick={() => {
+                        setEditingSupplier(supplier); setSupName(supplier.name); setSupPhone(supplier.phone); setSupContact(supplier.contactPerson); setSupEmail(supplier.email)
+                      }}>Edit supplier</button>
+                      {!supplier.archived && <button className="btn secondary" disabled={busy} onClick={() => {
+                        if (window.confirm('Archive this supplier?')) void run('Supplier archived.', () => api('/api/suppliers/' + supplier.id + '/archive', {}))
+                      }}>Archive supplier</button>}{supplier.archived && <span>Archived</span>}</>}
+                    </td>
                   </tr>
                 ))}
               </tbody>

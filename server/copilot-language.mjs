@@ -34,11 +34,15 @@ export function deviceCategory(text) {
 
 export function intent(text) {
   if (/create a repair|submit repair|repair request|ඉල්ලීම/i.test(text)) return 'intake'
+  if (/(?:recommend|suggest|best).*technician/i.test(text)) return 'allocation'
+  if (/(?:products?|items?).*(?:sold the most|best.sell)|top.sell|best.sell/i.test(text)) return 'sales-rank'
+  if (/taking too long|overdue repairs/i.test(text)) return 'overdue-repairs'
   if (/business|revenue|workload|overdue|completed this week|kochcharak.*complete|ආදායම/i.test(text)) return 'report'
   if (/stock|inventory|spare part|replacement component|තොග/i.test(text)) return 'inventory'
+  if (/pending repairs|similar completed repairs/i.test(text)) return 'repairs'
   if (/similar|knowledge|repair guide|troubleshooting guide/i.test(text)) return 'knowledge'
-  if (/status|track|assigned jobs|invoice|collect|pay|history|ready|hadalada|තත්ත්වය|බිල්පත/i.test(text)) return 'repairs'
-  if (/diagnos|analy[sz]e|estimate|symptom|turning on|charge|wenne|දෝෂ|නැහැ/i.test(text)) return 'diagnose'
+  if (/status|track|assigned (?:repair )?jobs|invoice|collect|pay|history|ready|hadalada|තත්ත්වය|බිල්පත/i.test(text)) return 'repairs'
+  if (/diagnos|analy[sz]e|estimate|cost to repair|symptom|turning on|charge|wenne|දෝෂ|නැහැ/i.test(text)) return 'diagnose'
   return 'help'
 }
 

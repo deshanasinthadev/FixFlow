@@ -456,6 +456,7 @@ export interface GoodsReceivedInput {
   lines: { productId: string; quantity: number }[]
   supplierInvoiceNumber?: string
   actorId: string
+  requestKey?: string
 }
 
 /**
@@ -628,6 +629,7 @@ export interface RefundInput {
   approvedBy: string
   /** True returns the goods to stock. False for a money-only refund. */
   restoreStock?: boolean
+  requestKey?: string
 }
 
 export type CustomerInput = Omit<Customer, 'id' | 'code' | 'portalToken' | 'createdAt'>

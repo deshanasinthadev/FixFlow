@@ -2,25 +2,44 @@ import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { issueToken, verifyToken, hashPassword, verifyPassword } from './auth.mjs'
 import { connect, migrate, transaction } from './database.mjs'
-import { rankTechnicians } from '../FixFlow UI Design/src/domain/allocation.ts'
+import { rankedTechnicians } from './technician-allocation.mjs'
 import { commerce } from './commerce.mjs'
 import { handleCopilot } from './copilot.mjs'
 import { createRepair, validateIntake } from './repair-intake.mjs'
-import { advanceRepair } from './repair-progress.mjs'
+import { advanceRepair, terminalRepairs } from './repair-progress.mjs'
 import { configureCopilotProvider } from './copilot-provider.mjs'
+import { demoEmail, demoPassword, isDemoDatabase, requireDemoEnvironment, requireSeededDemo } from './demo-environment.mjs'
+import { catalog } from './catalog.mjs'
+import { directory } from './customers.mjs'
+import { finance } from './finance.mjs'
+import { purchasing } from './purchasing.mjs'
+import { repairDocuments } from './repair-documents.mjs'
+import { retail } from './retail.mjs'
 
 const env = process.env
 for (const key of ['MYSQL_HOST', 'MYSQL_USER', 'MYSQL_DATABASE', 'FRONTEND_ORIGIN']) {
   if (!env[key]) throw new Error(`Set ${key} before starting FixFlow API.`)
 }
 if (Buffer.byteLength(env.JWT_SECRET ?? '') < 32) throw new Error('JWT_SECRET requires at least 32 bytes.')
+const demoMode = env.FIXFLOW_DEMO_MODE === '1'
+if (demoMode) requireDemoEnvironment(env)
+if (!demoMode && isDemoDatabase(env)) throw new Error('Start the demo database in Demo Mode.')
 const db = connect(env)
 const mlOrigin = env.ML_ORIGIN ? new URL(env.ML_ORIGIN) : null
-const copilotProvider = configureCopilotProvider(env)
+const copilotProvider = configureCopilotProvider(demoMode ? {} : env)
 if (mlOrigin && (mlOrigin.protocol !== 'http:' || mlOrigin.hostname !== '127.0.0.1')) {
   throw new Error('ML_ORIGIN must be a loopback HTTP origin.')
 }
-await migrate(db)
+if (demoMode) {
+  const reservation = await db.getConnection()
+  const [[{ acquired }]] = await reservation.execute('SELECT GET_LOCK(?,0) AS acquired', ['fixflow-demo:' + env.MYSQL_DATABASE])
+  if (!acquired) throw new Error('The demo schema is in use by another API or seed process.')
+  await requireSeededDemo(reservation)
+  await migrate(db)
+  reservation.on('error', () => process.exit(1))
+} else {
+  await migrate(db)
+}
 
 const categories = ['laptop', 'desktop', 'mobile', 'tablet', 'other']
 const dummyPassword = await hashPassword(randomUUID())
@@ -33,13 +52,13 @@ function error(status, message) {
   return Object.assign(new Error(message), { status })
 }
 
-async function body(request) {
+async function body(request, maximum = 8192) {
   if (request.headers['content-type']?.split(';')[0] !== 'application/json') throw error(415, 'Send JSON.')
   const chunks = []
   let bytes = 0
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     bytes += chunk.length
-    if (bytes > 8192) throw error(413, 'Request is too large.')
+    if (bytes > maximum) throw error(413, 'Request is too large.')
     chunks.push(chunk)
   }
   try {
@@ -87,48 +106,89 @@ async function route(request, url, send) {
   const pathname = url.pathname
   if (pathname === '/api/health' && method === 'GET') {
     await db.query('SELECT 1')
-    return send(200, { status: 'ready' })
+    return send(200, { status: 'ready', ...(demoMode && { demoMode: true }) })
   }
   if (method === 'POST' && ['/api/register', '/api/login'].includes(pathname)) {
     limitAuth(request)
     const input = await body(request)
     const email = field(input.email, 254).toLowerCase()
     const password = input.password
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || typeof password !== 'string' || password.length < 12 || password.length > 128) {
+    const demoLogin = pathname === '/api/login' && demoMode && demoEmail.test(email) && password?.length === demoPassword.length
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || typeof password !== 'string' || (!demoLogin && password.length < 12) || password.length > 128) {
       throw error(400, 'Enter a valid email and a password of 12 to 128 characters.')
     }
     if (pathname === '/api/register') {
+      if (email.endsWith('@fixflow.demo')) throw error(400, 'Use a different email domain for registration.')
       const id = randomUUID()
       const name = field(input.name, 100)
       await db.execute('INSERT INTO accounts (id,email,display_name,password_hash,role) VALUES (?,?,?,?,?)', [
         id, email, name, await hashPassword(password), 'customer',
       ])
-      return send(201, { token: issueToken(id, env.JWT_SECRET), name, role: 'customer' })
+      return send(201, { id, token: issueToken(id, env.JWT_SECRET), name, role: 'customer' })
     }
     const [[account]] = await db.execute('SELECT id, display_name, role, password_hash, active FROM accounts WHERE email = ?', [email])
     const valid = await verifyPassword(password, account?.password_hash ?? dummyPassword)
     if (!valid || !account?.active) throw error(401, 'Email or password was incorrect.')
-    return send(200, { token: issueToken(account.id, env.JWT_SECRET), name: account.display_name, role: account.role })
+    return send(200, { id: account.id, token: issueToken(account.id, env.JWT_SECRET), name: account.display_name, role: account.role })
   }
 
   const id = verifyToken(request.headers.authorization?.replace(/^Bearer /, ''), env.JWT_SECRET)
   if (!id) throw error(401, 'Sign in to continue.')
-  const [[user]] = await db.execute('SELECT id, role FROM accounts WHERE id = ? AND active = TRUE', [id])
+  const [[user]] = await db.execute('SELECT id,role,email,display_name FROM accounts WHERE id = ? AND active = TRUE', [id])
   if (!user) throw error(401, 'Sign in to continue.')
   const [ownership, values] = scope(user)
+  if (pathname === '/api/session' && method === 'GET') return send(200, { id, role: user.role, name: user.display_name, email: user.email })
+  if (pathname === '/api/session' && method === 'POST') {
+    const name = field((await body(request)).name, 100)
+    await db.execute('UPDATE accounts SET display_name=? WHERE id=?', [name, id])
+    return send(200, { id, role: user.role, name, email: user.email })
+  }
   if (await handleCopilot({ db, user, url, method, readBody: () => body(request), field, error, send, ownership, values, mlOrigin, copilotProvider })) return
-  if (await commerce({ db, user, path: pathname, search: url.searchParams, method, readBody: () => body(request), field, error, send, ownership, scopeValues: values })) return
+  const context = { db, user, path: pathname, search: url.searchParams, method,
+    readBody: () => body(request, pathname === '/api/catalog-imports' ? 96_000 : 8192),
+    field, error, send, ownership, scopeValues: values }
+  for (const handle of [commerce, catalog, directory, finance, purchasing, retail, repairDocuments]) {
+    if (await handle(context)) return
+  }
   if (pathname === '/api/repairs' && method === 'GET') {
-    const [rows] = await db.execute(`SELECT j.id,j.status,j.complaint,j.created_at,d.category,d.brand,d.model
-      FROM repair_jobs j JOIN repair_devices d ON d.id = j.device_id WHERE ${ownership}
+    const [rows] = await db.execute(`SELECT j.id,j.status,j.complaint,j.created_at,d.category,d.brand,d.model,${user.role === 'customer' ? 'NULL' : 'a.display_name'} AS technician,deadline.expected_at
+      FROM repair_jobs j JOIN repair_devices d ON d.id = j.device_id
+      LEFT JOIN accounts a ON a.id=j.technician_id LEFT JOIN repair_deadlines deadline ON deadline.repair_id=j.id WHERE ${ownership}
       ORDER BY j.created_at DESC LIMIT 100`, values)
     return send(200, rows)
   }
   if (pathname === '/api/repairs' && method === 'POST') {
-    if (user.role !== 'customer') throw error(403, 'Customer account required.')
-    const input = validateIntake(await body(request), field, error)
-    const result = await transaction(db, (connection) => createRepair(connection, id, input))
+    if (user.role !== 'customer' && user.role !== 'admin') throw error(403, 'Customer or administrator account required.')
+    const supplied = await body(request)
+    const input = validateIntake(supplied, field, error)
+    const result = await transaction(db, async (connection) => {
+      const customer = user.role === 'customer' ? id : field(supplied.customerId, 36)
+      if (user.role === 'admin') {
+        const [[active]] = await connection.execute("SELECT id FROM accounts WHERE id=? AND role='customer' AND active=TRUE FOR UPDATE", [customer])
+        if (!active) throw error(400, 'Choose an active customer.')
+      }
+      return createRepair(connection, customer, input)
+    })
     return send(201, result)
+  }
+  if (pathname === '/api/devices' && method === 'GET') {
+    if (user.role !== 'customer') throw error(403, 'Customer account required.')
+    const [devices] = await db.execute('SELECT id,category,brand,model FROM repair_devices WHERE customer_id=? ORDER BY brand,model,id', [id])
+    return send(200, devices)
+  }
+  const detailsId = pathname.match(/^\/api\/repairs\/([a-f0-9-]{36})\/details$/)?.[1]
+  if (detailsId && method === 'POST') {
+    const complaint = field((await body(request)).complaint, 2000)
+    await transaction(db, async (connection) => {
+      const [[job]] = await connection.execute(`SELECT j.status FROM repair_jobs j JOIN repair_devices d ON d.id=j.device_id
+        WHERE j.id=? AND ${ownership} FOR UPDATE`, [detailsId, ...values])
+      if (!job) throw error(404, 'Repair not found.')
+      if (terminalRepairs.includes(job.status) || (user.role === 'customer' && job.status !== 'received'))
+        throw error(409, 'This repair can no longer be edited.')
+      await connection.execute('UPDATE repair_jobs SET complaint=? WHERE id=?', [complaint, detailsId])
+      await connection.execute('INSERT INTO operation_audit (actor_id,action,target_kind,target_id) VALUES (?,\'edit\',\'repair\',?)', [id, detailsId])
+    })
+    return send(200, { updated: true })
   }
   const deadlineId = pathname.match(/^\/api\/repairs\/([a-f0-9-]{36})\/deadline$/)?.[1]
   if (deadlineId && method === 'POST') {
@@ -141,7 +201,7 @@ async function route(request, url, send) {
     await transaction(db, async (connection) => {
       const [[job]] = await connection.execute('SELECT status FROM repair_jobs WHERE id=? FOR UPDATE', [deadlineId])
       if (!job) throw error(404, 'Repair not found.')
-      if (job.status === 'completed') throw error(409, 'The repair is complete.')
+      if (terminalRepairs.includes(job.status)) throw error(409, 'The repair is closed.')
       await connection.execute(`INSERT INTO repair_deadlines (repair_id,expected_at,actor_id) VALUES (?,?,?)
         ON DUPLICATE KEY UPDATE expected_at=?,actor_id=?`, [deadlineId, expected, id, expected, id])
     })
@@ -184,6 +244,53 @@ async function route(request, url, send) {
     const [rows] = await db.execute("SELECT id,display_name FROM accounts WHERE role = 'technician' AND active = TRUE ORDER BY display_name")
     return send(200, rows)
   }
+  if ((pathname === '/api/staff' || pathname.startsWith('/api/staff/')) && user.role !== 'admin')
+    throw error(403, 'Administrator account required.')
+  if (pathname === '/api/staff' && method === 'GET') {
+    const [rows] = await db.query(`SELECT a.id,a.display_name,a.email,a.active,c.available,c.capacity_minutes,c.specializations,c.skills,
+      COUNT(CASE WHEN j.status NOT IN ('completed','collected','cancelled') THEN 1 END) AS active_jobs,
+      COUNT(CASE WHEN j.status IN ('completed','collected') THEN 1 END) AS completed_jobs
+      FROM accounts a LEFT JOIN technician_capacity c ON c.technician_id=a.id LEFT JOIN repair_jobs j ON j.technician_id=a.id
+      WHERE a.role='technician' GROUP BY a.id,c.technician_id ORDER BY a.display_name`)
+    return send(200, rows)
+  }
+  const staffId = pathname.match(/^\/api\/staff\/([a-f0-9-]{36})$/)?.[1]
+  if (method === 'POST' && (pathname === '/api/staff' || staffId)) {
+    const input = await body(request)
+    const email = field(input.email, 254).toLowerCase()
+    const name = field(input.name, 100)
+    const password = input.password || ''
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || typeof password !== 'string' ||
+      ((!staffId || password) && (password.length < 12 || password.length > 128))) throw error(400, 'Enter a valid email and use a 12-character or longer password for new credentials.')
+    const specializations = terms(input.specializations)
+    if (specializations.some((category) => !categories.includes(category))) throw error(400, 'Unknown device category.')
+    const skills = input.skills ? terms(input.skills) : []
+    const capacity = minutes(input.capacity)
+    const technician = staffId ?? randomUUID()
+    const hash = password ? await hashPassword(password) : null
+    await transaction(db, async (connection) => {
+      if (staffId) {
+        const [[existing]] = await connection.execute("SELECT email FROM accounts WHERE id=? AND role='technician' FOR UPDATE", [staffId])
+        if (!existing) throw error(404, 'Technician not found.')
+        if (email.endsWith('@fixflow.demo') && existing.email !== email) throw error(400, 'The demo email domain is reserved.')
+        await connection.execute('UPDATE accounts SET display_name=?,email=?,password_hash=COALESCE(?,password_hash) WHERE id=?', [name,email,hash,staffId])
+      } else {
+        if (email.endsWith('@fixflow.demo')) throw error(400, 'The demo email domain is reserved.')
+        await connection.execute("INSERT INTO accounts (id,email,display_name,password_hash,role) VALUES (?,?,?,?,'technician')", [technician,email,name,hash])
+      }
+      const profile = [input.available === 'on', JSON.stringify(specializations), JSON.stringify(skills), capacity]
+      await connection.execute(`INSERT INTO technician_capacity (technician_id,available,specializations,skills,capacity_minutes)
+        VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE available=?,specializations=?,skills=?,capacity_minutes=?`, [technician,...profile,...profile])
+      await connection.execute('INSERT INTO operation_audit (actor_id,action,target_kind,target_id) VALUES (?,?,\'technician\',?)',
+        [id, staffId ? 'update' : 'create', technician])
+    })
+    return send(staffId ? 200 : 201, { id: technician })
+  }
+  if (pathname === '/api/availability' && method === 'GET') {
+    if (user.role !== 'technician') throw error(403, 'Technician account required.')
+    const [[profile]] = await db.execute('SELECT available,specializations,skills,capacity_minutes FROM technician_capacity WHERE technician_id=?', [id])
+    return send(200, profile ?? null)
+  }
   if (pathname === '/api/availability' && method === 'POST') {
     if (user.role !== 'technician') throw error(403, 'Technician account required.')
     const input = await body(request)
@@ -203,28 +310,16 @@ async function route(request, url, send) {
     const duration = minutes(input.duration)
     const technicianId = await transaction(db, async (connection) => {
       // Lock capacity rows before reading workload so concurrent allocations use committed assignments.
-      const [profiles] = await connection.query('SELECT * FROM technician_capacity ORDER BY technician_id FOR UPDATE')
+      await connection.query('SELECT technician_id FROM technician_capacity ORDER BY technician_id FOR UPDATE')
       const [[job]] = await connection.execute(`SELECT j.status,d.category FROM repair_jobs j
         JOIN repair_devices d ON d.id = j.device_id WHERE j.id = ? FOR UPDATE`, [assignId])
       if (!job) throw error(404, 'Repair not found.')
-      if (job.status === 'completed') throw error(409, 'The repair is complete.')
+      if (terminalRepairs.includes(job.status)) throw error(409, 'The repair is closed.')
       let technicianId = input.technicianId
       let reason = 'Manual administrator assignment'
       if (!technicianId) {
-        const [active] = await connection.query("SELECT id FROM accounts WHERE role = 'technician' AND active = TRUE")
-        const activeIds = new Set(active.map((account) => account.id))
-        const [work] = await connection.execute(`SELECT j.technician_id,SUM(COALESCE(a.duration_minutes,60)) AS minutes
-          FROM repair_jobs j LEFT JOIN repair_assignments a
-          ON a.id = (SELECT MAX(recent.id) FROM repair_assignments recent WHERE recent.repair_id = j.id)
-          WHERE j.status <> 'completed' AND j.id <> ? AND j.technician_id IS NOT NULL GROUP BY j.technician_id`, [assignId])
-        const loads = new Map(work.map((row) => [row.technician_id, Number(row.minutes)]))
-        const parse = (value) => typeof value === 'string' ? JSON.parse(value) : value
-        const candidates = profiles.filter((profile) => activeIds.has(profile.technician_id)).map((profile) => ({
-          id: profile.technician_id, available: Boolean(profile.available), specializations: parse(profile.specializations),
-          skills: parse(profile.skills), capacityMinutes: profile.capacity_minutes, remainingMinutes: loads.get(profile.technician_id) ?? 0,
-        }))
-        const [selected] = rankTechnicians(candidates, {
-          category: job.category, skills: input.skills ? terms(input.skills) : [], minutes: duration,
+        const [selected] = await rankedTechnicians(connection, {
+          repairId: assignId, category: job.category, skills: input.skills ? terms(input.skills) : [], minutes: duration,
         })
         if (!selected) throw error(409, 'No suitable technician has sufficient capacity.')
         technicianId = selected.id
@@ -262,6 +357,15 @@ async function route(request, url, send) {
     return send(method === 'POST' ? 201 : 200, checks)
   }
   const diagnosisId = pathname.match(/^\/api\/repairs\/([a-f0-9-]{36})\/diagnosis$/)?.[1]
+  const suggestionsId = pathname.match(/^\/api\/repairs\/([a-f0-9-]{36})\/diagnostic-suggestions$/)?.[1]
+  if (suggestionsId && method === 'GET') {
+    if (user.role === 'customer') throw error(403, 'Staff account required.')
+    const [[job]] = await db.execute(`SELECT j.id FROM repair_jobs j JOIN repair_devices d ON d.id=j.device_id
+      WHERE j.id=? AND ${ownership}`, [suggestionsId, ...values])
+    if (!job) throw error(404, 'Repair not found.')
+    const [rows] = await db.execute('SELECT id,result,created_at FROM diagnostic_suggestions WHERE repair_id=? ORDER BY created_at DESC,id DESC LIMIT 20', [suggestionsId])
+    return send(200, rows)
+  }
   if (diagnosisId && method === 'GET') {
     const [[job]] = await db.execute(`SELECT j.id FROM repair_jobs j JOIN repair_devices d ON d.id = j.device_id
       WHERE j.id = ? AND ${ownership}`, [diagnosisId, ...values])
@@ -297,6 +401,7 @@ async function route(request, url, send) {
       })
       if (!reply.ok) throw Error()
       result = await reply.json()
+      result.source = 'live_prediction'
     } catch {
       throw error(503, 'Diagnostic service is unavailable.')
     }

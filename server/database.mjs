@@ -15,9 +15,18 @@ export function connect(env) {
 }
 
 export async function migrate(db) {
-  const migration = await readFile(new URL('./001-core.sql', import.meta.url), 'utf8')
-  for (const statement of migration.split(';').map((part) => part.trim()).filter(Boolean)) {
-    await db.query(statement)
+  for (const file of ['001-core.sql', '002-operations.sql']) {
+    const migration = await readFile(new URL(file, import.meta.url), 'utf8')
+    for (const statement of migration.split(';').map((part) => part.trim()).filter(Boolean)) {
+      await db.query(statement)
+    }
+  }
+  const states = "ENUM('received','diagnosing','repairing','testing','completed','collected','cancelled')"
+  for (const [table, options] of [['repair_jobs', " DEFAULT 'received'"], ['repair_events', '']]) {
+    const [[status]] = await db.query("SHOW COLUMNS FROM " + table + " LIKE 'status'")
+    if (!status.Type.includes("'cancelled'")) {
+      await db.query('ALTER TABLE ' + table + ' MODIFY status ' + states + ' NOT NULL' + options)
+    }
   }
 }
 

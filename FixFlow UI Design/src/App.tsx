@@ -1181,10 +1181,10 @@ const CATEGORY_ICON: Record<string, IconName> = {
   Accessories: "tool", Chargers: "tool", Cables: "tool", "Spare Parts": "tool", Services: "tool",
 };
 
-function POS({ cart, setCart, actor }: {
+export function POS({ cart, setCart, actor }: {
   cart: Record<string, number>;
   setCart: React.Dispatch<React.SetStateAction<Record<string, number>>>;
-  actor: User;
+  actor: Pick<User, 'id' | 'branchId'>;
 }) {
   const { db, bump } = useDb();
   const { data: posData, loading } = useQuery(
@@ -1219,6 +1219,7 @@ function POS({ cart, setCart, actor }: {
   const [customerId, setCustomerId] = useState("");
   const [pickingCustomer, setPickingCustomer] = useState(false);
   const [customerTerm, setCustomerTerm] = useState("");
+  const checkoutRequest = useRef<{ signature: string; key: string } | null>(null);
 
   const categories = useMemo(
     () => ["All products", ...Array.from(new Set(all.map((p) => p.category)))],
@@ -1293,17 +1294,26 @@ function POS({ cart, setCart, actor }: {
   const resume = async (heldId: string) => {
     const parked = held.find((h) => h.id === heldId);
     if (!parked) return;
-    setCart(Object.fromEntries(parked.items.map((i) => [i.productId, i.quantity])));
-    setDiscount(parked.discount);
-    setCustomerId(parked.customerId);
-    setReceipt(null);
-    await db.heldSales.discard(heldId);
-    bump();
+    setBusy(true);
+    setError("");
+    try {
+      await db.heldSales.discard(heldId);
+      setCart(Object.fromEntries(parked.items.map((i) => [i.productId, i.quantity])));
+      setDiscount(parked.discount);
+      setCustomerId(parked.customerId);
+      setReceipt(null);
+      bump();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not resume the cart.");
+    } finally { setBusy(false); }
   };
 
   const discardHeld = async (heldId: string) => {
-    await db.heldSales.discard(heldId);
-    bump();
+    setBusy(true);
+    setError("");
+    try { await db.heldSales.discard(heldId); bump(); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : "Could not discard the cart."); }
+    finally { setBusy(false); }
   };
 
   const complete = async () => {
@@ -1311,7 +1321,7 @@ function POS({ cart, setCart, actor }: {
     setBusy(true);
     setError("");
     try {
-      const sale = await db.sales.checkout({
+      const payload = {
         branchId: actor.branchId === "all" ? "br_colombo" : actor.branchId,
         customerId: customerId || undefined,
         lines: lines.map((l) => ({ productId: l.product.id, quantity: l.quantity })),
@@ -1319,8 +1329,11 @@ function POS({ cart, setCart, actor }: {
         taxEnabled: false,
         paymentMethod: method,
         cashierId: actor.id,
-        idempotencyKey: `pos-${Date.now()}-${itemCount}`,
-      });
+      };
+      const signature = JSON.stringify(payload);
+      if (checkoutRequest.current?.signature !== signature) checkoutRequest.current = { signature, key: crypto.randomUUID() };
+      const sale = await db.sales.checkout({ ...payload, idempotencyKey: checkoutRequest.current.key });
+      checkoutRequest.current = null;
       setCart({});
       setDiscount(0);
       setCustomerId("");

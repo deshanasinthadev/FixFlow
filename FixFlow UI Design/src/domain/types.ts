@@ -362,6 +362,7 @@ export interface Supplier {
   /** Minor units owed to this supplier. Derived from purchases/payments. */
   balancePayable: MinorUnits
   createdAt: ISODate
+  archived?: boolean
 }
 
 export const PURCHASE_ORDER_STATUSES = ['draft', 'sent', 'partially_received', 'received', 'cancelled'] as const
@@ -387,6 +388,8 @@ export interface PurchaseOrder {
   total: MinorUnits
   createdAt: ISODate
   receivedAt: ISODate | ''
+  paid?: MinorUnits
+  due?: MinorUnits
 }
 
 // ---------------------------------------------------------------------------
@@ -556,9 +559,11 @@ export const EXPENSE_CATEGORIES = [
   'internet',
   'salaries',
   'transport',
+  'parts',
   'tools',
   'consumables',
   'maintenance',
+  'marketing',
   'other',
 ] as const
 export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number]

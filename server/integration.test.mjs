@@ -16,7 +16,7 @@ test('connected repair, stock, quality check, notification, chat, invoice and pa
   const port = Number(process.env.FIXFLOW_TEST_PORT ?? 14190)
   const base = `http://127.0.0.1:${port}`
   const env = {
-    ...process.env, PORT: String(port), MYSQL_DATABASE: database, ML_ORIGIN: '',
+    ...process.env, PORT: String(port), MYSQL_DATABASE: database, ML_ORIGIN: '', FIXFLOW_DEMO_MODE: '',
     JWT_SECRET: randomUUID() + randomUUID(), FRONTEND_ORIGIN: 'http://127.0.0.1:4179',
   }
   const child = spawn(process.execPath, ['index.mjs'], {
@@ -89,10 +89,76 @@ test('connected repair, stock, quality check, notification, chat, invoice and pa
   const invoice = await request(path + '/invoice', customer.token)
   assert.equal(Number(invoice.total_minor), 30000)
   assert.equal(invoice.due_minor, 20000)
+  const report = await request('/api/reports?range=month', admin.token)
+  assert.ok(report.repairs.some((row) => row.status === 'completed'))
+  assert.ok(report.categories.some((row) => row.category === 'laptop'))
+  assert.ok(report.workload.some((row) => Number(row.completed_jobs) >= 1))
+  assert.ok(report.trend.some((row) => Number(row.total_minor) >= 10000))
+  assert.ok(Number(report.business.outstanding_minor) >= 20000)
   await request(path + '/payments', admin.token, { amount_minor: 10000, method: 'cash', reference: nonce }, 409)
   const alerts = await request('/api/notifications', customer.token)
   assert.ok(alerts.some((alert) => alert.message.includes('invoice')))
   await request(`/api/notifications/${alerts[0].id}/read`, customer.token, {})
+  const stocked = await request('/api/catalog', admin.token, {
+    sku: 'OPS-' + nonce, name: 'QA USB hub', category: 'Accessories',
+    barcode: nonce, stockOnHand: 4, priceCents: 50000, costCents: 24000, minStock: 2,
+  }, 201)
+  await request('/api/catalog', customer.token, null, 403)
+  const search = await request('/api/search?q=' + nonce, admin.token)
+  assert.ok(search.some((row) => row.kind === 'Product' && row.id === stocked.id))
+  assert.deepEqual(await request('/api/search?q=' + nonce, customer.token), [])
+  await request('/api/catalog/' + stocked.id + '/adjust', admin.token, { qty: -5, reason: 'QA safeguard' }, 409)
+
+  const saleInput = { idempotencyKey: randomUUID(), lines: [{ productId: stocked.id, quantity: 2 }], discount: 1000, paymentMethod: 'cash' }
+  const sale = await request('/api/sales', admin.token, saleInput, 201)
+  assert.equal(sale.total, 99000)
+  assert.equal((await request('/api/sales', admin.token, saleInput, 201)).id, sale.id)
+  assert.equal((await request('/api/catalog/' + stocked.id, admin.token)).stockOnHand, 2)
+  await request('/api/sales/' + sale.id, customer.token, null, 404)
+  const returnInput = { requestKey: randomUUID(), amount: 99000, restoreStock: true, reason: 'QA return' }
+  const returned = await request('/api/sales/' + sale.id + '/refund', admin.token, returnInput, 201)
+  assert.equal((await request('/api/sales/' + sale.id + '/refund', admin.token, returnInput, 201)).id, returned.id)
+  await request('/api/sales/' + sale.id + '/refund', admin.token, { ...returnInput, requestKey: randomUUID() }, 409)
+  assert.equal((await request('/api/catalog/' + stocked.id, admin.token)).stockOnHand, 4)
+
+  const supplier = await request('/api/suppliers', admin.token, { name: 'QA ' + nonce }, 201)
+  const purchase = await request('/api/purchases', admin.token, {
+    supplierId: supplier.id, lines: [{ productId: stocked.id, quantity: 8, unitCost: 22000 }],
+  }, 201)
+  await request('/api/purchases/' + purchase.id + '/send', admin.token, {})
+  const delivery = { requestKey: randomUUID(), lines: [{ productId: stocked.id, quantity: 3 }] }
+  assert.equal((await request('/api/purchases/' + purchase.id + '/receive', admin.token, delivery)).due, 66000)
+  assert.equal((await request('/api/purchases/' + purchase.id + '/receive', admin.token, delivery)).due, 66000)
+  assert.equal((await request('/api/catalog/' + stocked.id, admin.token)).stockOnHand, 7)
+  await request('/api/purchases/' + purchase.id + '/pay', admin.token, { amount: 67000, method: 'cash', reference: nonce }, 409)
+  assert.equal((await request('/api/purchases/' + purchase.id + '/pay', admin.token, { amount: 33000, method: 'cash', reference: nonce })).due, 33000)
+  const movements = await request('/api/stock-movements?part=' + stocked.id, admin.token)
+  assert.equal(movements[0].after, 7)
+  assert.equal(movements.reduce((sum, row) => sum + row.qty, 0), 7)
+
+  const today = new Date().toISOString().slice(0,10)
+  const expense = await request('/api/expenses', admin.token, { category: 'marketing', amount: 190000, description: nonce, method: 'cash', spentAt: today }, 201)
+  await request('/api/expenses/' + expense.id + '/correct', admin.token, {
+    category: 'marketing', amount: 175000, description: nonce, method: 'cash', spentAt: today, reason: 'QA correction'
+  })
+  await request('/api/expenses/' + expense.id + '/reverse', admin.token, { reason: 'Duplicate' }, 409)
+  const expenses = await request('/api/expenses?category=marketing&from=' + today, admin.token)
+  assert.equal(expenses.filter((row) => row.description === nonce || row.reversalOf === expense.id).reduce((sum, row) => sum + row.amount, 0), 175000)
+  const profit = await request('/api/financial-report?range=today', admin.token)
+  assert.equal(profit.total.profit, profit.total.sales + profit.total.repairs - profit.total.refunds - profit.total.cost - profit.total.expenses)
+
+  const quote = await request('/api/quotes', admin.token, { repair: repair.id, lines: [], labour: 5000, discount: 0 }, 201)
+  assert.ok(!(await request('/api/quotes', customer.token)).some((row) => row.id === quote.id))
+  await request('/api/quotes/' + quote.id + '/send', admin.token, {})
+  await request('/api/quotes/' + quote.id + '/approve', outsider.token, {}, 404)
+  await request('/api/quotes/' + quote.id + '/approve', customer.token, {})
+  const warranty = await request('/api/warranties', admin.token, { invoiceId: invoice.id, start: today, expiry: today, terms: 'QA coverage' }, 201)
+  assert.ok((await request('/api/warranties', customer.token)).some((row) => row.id === warranty.id))
+  await request('/api/warranties/' + warranty.id + '/claim', outsider.token, { issue: 'Unrelated device' }, 404)
+  const claim = await request('/api/warranties/' + warranty.id + '/claim', customer.token, { issue: 'Intermittent power' })
+  await request('/api/warranty-claims/' + claim.id, admin.token, { status: 'approved', findings: 'Verified power input' })
+  await request(path + '/history', technician.token, { status: 'collected' }, 201)
+  assert.equal((await request(path + '/history', customer.token)).at(-1).status, 'collected')
   const chat = await request('/api/copilot/conversations', customer.token, {}, 201)
   const conversation = `/api/copilot/conversations/${chat.id}`
   await request(conversation, outsider.token, null, 404)

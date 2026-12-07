@@ -22,18 +22,21 @@ const categoryIcon = (c: string) =>
  * The Products page, driven entirely by the repository — no module-level arrays.
  * Every number on this screen is computed from real rows.
  */
-export function ProductsPage({ branchId }: { branchId: string }) {
+export function ProductsPage({ branchId, initialQuery = '', initialLowOnly = false, archive = false, readOnly = false }: {
+  branchId: string; initialQuery?: string; initialLowOnly?: boolean; archive?: boolean; readOnly?: boolean
+}) {
   const { db, bump } = useDb()
   const { data, loading, error } = useQuery<Product[]>((d) => d.products.list())
 
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(initialQuery)
   const [category, setCategory] = useState('All')
-  const [lowOnly, setLowOnly] = useState(false)
+  const [lowOnly, setLowOnly] = useState(initialLowOnly)
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'name', dir: 1 })
   const [page, setPage] = useState(1)
   const [editing, setEditing] = useState<Product | 'new' | null>(null)
   const [importing, setImporting] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState<Product | null>(null)
+  const [actionError, setActionError] = useState('')
 
   const all = data ?? []
 
@@ -104,11 +107,12 @@ export function ProductsPage({ branchId }: { branchId: string }) {
 
   async function remove(p: Product) {
     setConfirmDelete(null)
+    setActionError('')
     try {
       await db.products.remove(p.id)
       bump()
-    } catch {
-      /* surfaced by the query error state */
+    } catch (failure) {
+      setActionError(failure instanceof Error ? failure.message : 'Could not remove the product.')
     }
   }
 
@@ -125,8 +129,9 @@ export function ProductsPage({ branchId }: { branchId: string }) {
 
   return (
     <>
+      {actionError && <p role="alert" className="danger-text">{actionError}</p>}
       <div className="kpi-grid products-kpis">
-        {kpis.map((k) => (
+        {kpis.filter((k) => !readOnly || k.label !== 'Stock at cost').map((k) => (
           <section className="card kpi" key={k.label}>
             <div className={`kpi-icon ${k.tone}`}><Icon name={k.icon} /></div>
             <div className="kpi-label">{k.label}</div>
@@ -150,7 +155,7 @@ export function ProductsPage({ branchId }: { branchId: string }) {
           <input type="checkbox" checked={lowOnly} onChange={(e) => { setLowOnly(e.target.checked); setPage(1) }} />
           <span>Low stock only</span>
         </label>
-        <div className="filter-actions">
+        {!readOnly && <div className="filter-actions">
           <button className="btn secondary" onClick={() => setImporting(true)}>
             <Icon name="download" size={16} /><span>Import CSV</span>
           </button>
@@ -160,8 +165,12 @@ export function ProductsPage({ branchId }: { branchId: string }) {
           <button className="btn primary" onClick={() => setEditing('new')}>
             <Icon name="plus" size={16} /><span>Add product</span>
           </button>
-        </div>
+        </div>}
       </section>
+      <div className="category-row" aria-label="Product categories">
+        {categories.map((label) => <button type="button" key={label} className={label === category ? 'active' : ''}
+          aria-pressed={label === category} onClick={() => { setCategory(label); setPage(1) }}>{label}</button>)}
+      </div>
 
       <section className="card table-card">
         <div className="card-head table-title">
@@ -199,11 +208,11 @@ export function ProductsPage({ branchId }: { branchId: string }) {
                     <Th k="category">Category</Th>
                     <Th k="stockOnHand" right>On hand</Th>
                     <th className="right">Available</th>
-                    <Th k="costCents" right>Cost</Th>
+                    {!readOnly && <Th k="costCents" right>Cost</Th>}
                     <Th k="priceCents" right>Price</Th>
                     <th className="right">VAT</th>
                     <th>Status</th>
-                    <th />
+                    {!readOnly && <th />}
                   </tr>
                 </thead>
                 <tbody>
@@ -221,7 +230,7 @@ export function ProductsPage({ branchId }: { branchId: string }) {
                         <td>{p.category}</td>
                         <td className="right">{p.isService ? '—' : p.stockOnHand}</td>
                         <td className="right"><strong className={low ? 'danger-text' : ''}>{p.isService ? '—' : avail}</strong></td>
-                        <td className="right">{formatLKR(p.costCents)}</td>
+                        {!readOnly && <td className="right">{formatLKR(p.costCents)}</td>}
                         <td className="right"><strong>{formatLKR(p.priceCents)}</strong></td>
                         <td className="right">{p.taxRate}%</td>
                         <td>
@@ -233,16 +242,16 @@ export function ProductsPage({ branchId }: { branchId: string }) {
                                 ? <span className="badge low-stock"><span className="badge-dot" />Low stock</span>
                                 : <span className="badge in-stock"><span className="badge-dot" />In stock</span>}
                         </td>
-                        <td>
+                        {!readOnly && <td>
                           <div className="row-actions">
                             <button className="more-btn" aria-label={`Edit ${p.name}`} onClick={() => setEditing(p)}>
                               <Icon name="settings" size={15} />
                             </button>
-                            <button className="more-btn" aria-label={`Delete ${p.name}`} onClick={() => setConfirmDelete(p)}>
+                            <button className="more-btn" aria-label={`${archive ? 'Archive' : 'Delete'} ${p.name}`} onClick={() => setConfirmDelete(p)}>
                               <Icon name="close" size={15} />
                             </button>
                           </div>
-                        </td>
+                        </td>}
                       </tr>
                     )
                   })}
@@ -279,16 +288,16 @@ export function ProductsPage({ branchId }: { branchId: string }) {
         <div className="modal-wrap" onMouseDown={() => setConfirmDelete(null)}>
           <div className="modal modal-sm" onMouseDown={(e) => e.stopPropagation()} role="alertdialog" aria-modal="true">
             <div className="modal-head">
-              <div><h2>Delete {confirmDelete.name}?</h2><p>{confirmDelete.sku}</p></div>
+              <div><h2>{archive ? 'Archive' : 'Delete'} {confirmDelete.name}?</h2><p>{confirmDelete.sku}</p></div>
             </div>
             <p className="form-note">
               <Icon name="alert" size={13} />
-              This also removes its {confirmDelete.stockOnHand} units of stock history. Sales and
-              repairs that already reference it are not affected.
+              {archive ? 'Stock must be zero. Historical sales and movements retain the product reference.' : <>This also removes its {confirmDelete.stockOnHand} units of stock history. Sales and
+              repairs that already reference it are not affected.</>}
             </p>
             <div className="modal-actions">
               <button className="btn secondary" onClick={() => setConfirmDelete(null)}><span>Cancel</span></button>
-              <button className="btn danger" onClick={() => void remove(confirmDelete)}><span>Delete product</span></button>
+              <button className="btn danger" onClick={() => void remove(confirmDelete)}><span>{archive ? 'Archive product' : 'Delete product'}</span></button>
             </div>
           </div>
         </div>

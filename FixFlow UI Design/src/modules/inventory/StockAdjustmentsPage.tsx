@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react'
 import { useDb, useQuery } from '../../db/store'
 import type { StockMovementType } from '../../db/schema'
+import { downloadText, stamp } from '../../lib/download'
+import { toCsv } from '../../csv/pipeline'
 
 const TYPE_LABEL: Record<StockMovementType, string> = {
   opening: 'Opening balance',
@@ -37,8 +39,10 @@ export function StockAdjustmentsPage({ branchId, actorId }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
+  const [movementFilter, setMovementFilter] = useState('')
+  const [movementType, setMovementType] = useState('')
 
-  const { data, loading } = useQuery(
+  const { data, loading, error: loadError } = useQuery(
     async (d) => ({
       products: (await d.products.list()).filter((p) => p.branchId === branchId && !p.isService),
       movements: await d.movements.recent(60),
@@ -55,9 +59,11 @@ export function StockAdjustmentsPage({ branchId, actorId }: {
   }, [products])
 
   const selected = products.find((p) => p.id === productId) ?? null
+  const shown = movements.filter((movement) => (!movementType || movement.type === movementType) &&
+    [productName(movement.productId), movement.reason, movement.refId].join(' ').toLowerCase().includes(movementFilter.trim().toLowerCase()))
 
   const submit = async () => {
-    const qty = Math.round(Number(quantity))
+    const qty = Number(quantity)
     if (!productId) { setError('Choose a product.'); return }
     if (!Number.isInteger(qty) || qty <= 0) { setError('Enter a whole number of units greater than zero.'); return }
     if (!reason.trim()) { setError('A stock adjustment needs a reason.'); return }
@@ -140,11 +146,23 @@ export function StockAdjustmentsPage({ branchId, actorId }: {
         <div className="card-head table-title">
           <div>
             <h2>Movement ledger</h2>
-            <p>{movements.length} recent movements in this branch, newest first</p>
+            <p>{shown.length} of {movements.length} recent movements, newest first</p>
           </div>
         </div>
 
         {loading && <p className="muted"><span className="spinner" aria-hidden="true" />Loading movements…</p>}
+        {loadError && <p role="alert" className="danger-text">{loadError}</p>}
+        <div className="form-actions">
+          <label>Search movements<input value={movementFilter} onChange={(event) => setMovementFilter(event.target.value)}/></label>
+          <label>Movement type<select value={movementType} onChange={(event) => setMovementType(event.target.value)}>
+            <option value="">All movements</option>{Object.entries(TYPE_LABEL).map(([type,label]) => <option value={type} key={type}>{label}</option>)}
+          </select></label>
+          <button className="btn secondary" disabled={!shown.length} onClick={() => downloadText(stamp('fixflow-stock-movements','csv'), toCsv(
+            ['Time','Product','Type','Change','Before','After','Reason','Reference'],
+            shown.map((movement) => ({ Time: movement.at, Product: productName(movement.productId), Type: TYPE_LABEL[movement.type],
+              Change: movement.qty, Before: movement.before, After: movement.after, Reason: movement.reason, Reference: movement.refId })),
+          ))}>Export movements</button>
+        </div>
 
         <div className="table-wrap">
           <table>
@@ -152,10 +170,10 @@ export function StockAdjustmentsPage({ branchId, actorId }: {
               <tr><th>When</th><th>Product</th><th>Type</th><th>Change</th><th>Before</th><th>After</th><th>Reason</th><th>By</th></tr>
             </thead>
             <tbody>
-              {movements.length === 0 && (
-                <tr><td colSpan={8} className="muted">No movements recorded yet.</td></tr>
+              {shown.length === 0 && (
+                <tr><td colSpan={8} className="muted">No movements match these filters.</td></tr>
               )}
-              {movements.map((m) => (
+              {shown.map((m) => (
                 <tr key={m.id}>
                   <td>{new Date(m.at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })}</td>
                   <td>{productName(m.productId)}</td>

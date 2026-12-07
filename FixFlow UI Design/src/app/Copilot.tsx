@@ -16,7 +16,7 @@ type Card = {
     technician?: string; latest_update?: string; expected_at?: string; source_title?: string; excerpt?: string
     timeline?: Array<{ status: string; created_at: string }> }>
   period?: string
-  totals?: { received: number; completed: number; pending: number; overdue: number; revenue: number; outstanding: number; low_stock: number }
+  totals?: { received: number; completed: number; pending: number; overdue: number; revenue: number; outstanding: number; low_stock: number; expenses?: number; profit?: number }
   workload?: Array<{ display_name: string; active_jobs: number; available: boolean }>
   repair?: { id: string; status: string }
 }
@@ -31,7 +31,7 @@ const root = '/api/copilot/conversations'
 const prompts: Record<Role, string[]> = {
   customer: ['Diagnose my device', 'Track my repair', 'View my invoices', 'Create a repair request'],
   technician: ['Analyze a device fault', 'Find a spare part: DDR4', 'Show my assigned jobs', 'Find a troubleshooting guide'],
-  admin: ["Show today's revenue", 'Analyze technician workload', 'Which parts are low stock?', 'Generate monthly business summary'],
+  admin: ["Show today's revenue", 'Which products sold the most this month?', 'Which repairs are taking too long?', 'Which items need restocking?', 'Analyze technician workload'],
 }
 const welcome: Record<Role, string> = {
   customer: 'Describe a device problem, track a repair or prepare a repair request.',
@@ -72,7 +72,8 @@ function Reply({ card, busy, resolve }: { card: Card; busy: boolean; resolve: (i
     {card.totals && <section className="copilot-data"><strong>{card.period} · UTC</strong>
       <p>Received {card.totals.received} · Completed {card.totals.completed} · Currently pending {card.totals.pending}</p>
       <p>Overdue with a recorded deadline · {card.totals.overdue}</p>
-      <p>Payments collected {formatLKR(Number(card.totals.revenue))} · Outstanding {formatLKR(Number(card.totals.outstanding))}</p>
+      <p>Net revenue {formatLKR(Number(card.totals.revenue))} · Outstanding {formatLKR(Number(card.totals.outstanding))}</p>
+      {card.totals.expenses != null && <p>Expenses {formatLKR(card.totals.expenses)} · Profit {formatLKR(card.totals.profit ?? 0)}</p>}
       <p>Low-stock parts {card.totals.low_stock}</p>
       {card.workload?.map((row, index) => <p key={index}>{row.display_name} · {row.active_jobs} active · {row.available ? 'Available' : 'Not available'}</p>)}
       {card.totals.low_stock > 0 && <p>Suggested next step · Review the low-stock list before scheduling parts-dependent work.</p>}

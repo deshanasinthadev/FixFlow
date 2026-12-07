@@ -297,3 +297,10 @@
     animation-iteration-count: infinite !important;
   }
 }
+@media (max-width: 640px) {
+  .connected-workspace .topbar { gap: 5px; padding-inline: 8px; }
+  .connected-workspace .topbar .top-actions { gap: 4px; }
+  .connected-workspace .topbar .global-search { margin-inline: 0; min-width: 36px; }
+  .connected-workspace .topbar .connected-profile { margin-inline: 0; padding: 6px; }
+  .connected-workspace .topbar .connected-profile strong { display: none; }
+}

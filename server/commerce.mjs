@@ -1,13 +1,26 @@
 import { randomUUID } from 'node:crypto'
 import { computeDocument } from '../FixFlow UI Design/src/domain/calculations.ts'
 import { transaction } from './database.mjs'
+import { moveStock, wholeNumber } from './operations-store.mjs'
 
-export function wholeNumber(value, min, max, error) {
-  if ((typeof value !== 'number' && typeof value !== 'string') ||
-      (typeof value === 'string' && !/^\d+$/.test(value))) throw error(400, 'Enter a whole number.')
-  const number = Number(value)
-  if (!Number.isSafeInteger(number) || number < min || number > max) throw error(400, 'Number is out of range.')
-  return number
+export { wholeNumber } from './operations-store.mjs'
+
+export async function issueRepairInvoice(connection, { repairId, actor, labour, discount, expectedParts }, error) {
+  const [[job]] = await connection.execute(`SELECT j.status,d.customer_id FROM repair_jobs j
+    JOIN repair_devices d ON d.id=j.device_id WHERE j.id=? FOR UPDATE`, [repairId])
+  if (!job) throw error(404, 'Repair not found.')
+  if (!['completed','collected'].includes(job.status)) throw error(409, 'Complete the repair before invoicing.')
+  const [[usage]] = await connection.execute(`SELECT COALESCE(SUM(-quantity_delta * unit_price_minor),0) AS total
+    FROM inventory_movements WHERE repair_id=?`, [repairId])
+  const parts = wholeNumber(usage.total, 0, 1_000_000_000, error)
+  if (expectedParts !== undefined && expectedParts !== parts) throw error(409, 'The quoted parts amount differs from fitted parts. Review the quotation before issuing an invoice.')
+  if (discount > parts + labour) throw error(400, 'Discount exceeds labour and parts.')
+  const total = computeDocument({ labourCost: labour, partsCost: parts, discount }, false).total
+  const [result] = await connection.execute('INSERT INTO repair_invoices (repair_id,actor_id,labour_minor,parts_minor,discount_minor,total_minor) VALUES (?,?,?,?,?,?)',
+    [repairId, actor, labour, parts, discount, total])
+  await connection.execute('INSERT INTO customer_notifications (recipient_id,repair_id,message) VALUES (?,?,?)',
+    [job.customer_id, repairId, 'Your repair invoice is available.'])
+  return result.insertId
 }
 
 export async function commerce({ db, user, path, search, method, readBody, field, error, send, ownership, scopeValues }) {
@@ -24,9 +37,22 @@ export async function commerce({ db, user, path, search, method, readBody, field
     return repair
   }
 
+  if (path === '/api/invoices' && method === 'GET') {
+    const [repairs] = await db.execute(`SELECT i.id AS reference,j.id AS repairId,CONCAT_WS(' ',d.brand,d.model) AS label,
+      i.total_minor AS total,i.total_minor-COALESCE((SELECT SUM(p.amount_minor) FROM invoice_payments p WHERE p.invoice_id=i.id),0) AS balance,
+      i.created_at AS at FROM repair_invoices i JOIN repair_jobs j ON j.id=i.repair_id JOIN repair_devices d ON d.id=j.device_id
+      WHERE ${ownership} ORDER BY i.created_at DESC LIMIT 400`, scopeValues)
+    const [sales] = user.role === 'technician' ? [[]] : await db.execute(`SELECT i.id AS reference,i.sale_id AS saleId,
+      COALESCE(a.display_name,'Walk-in sale') AS label,s.total_minor AS total,0 AS balance,i.issued_at AS at
+      FROM operation_sale_invoices i JOIN operation_sales s ON s.id=i.sale_id LEFT JOIN accounts a ON a.id=s.customer_id
+      WHERE (?='admin' OR s.customer_id=?) ORDER BY i.issued_at DESC LIMIT 400`, [user.role, user.id])
+    send(200, [...repairs, ...sales].sort((a, b) => b.at - a.at))
+    return true
+  }
   if (path === '/api/inventory' && method === 'GET') {
     if (user.role === 'customer') throw error(403, 'Staff account required.')
-    const [rows] = await db.query('SELECT * FROM inventory_parts ORDER BY name LIMIT 500')
+    const [rows] = await db.query(`SELECT p.* FROM inventory_parts p LEFT JOIN product_details d ON d.part_id=p.id
+      WHERE COALESCE(d.archived,FALSE)=FALSE AND COALESCE(d.is_service,FALSE)=FALSE ORDER BY p.name LIMIT 500`)
     send(200, rows)
     return true
   }
@@ -44,15 +70,8 @@ export async function commerce({ db, user, path, search, method, readBody, field
   if (stockId && method === 'POST') {
     requireAdmin()
     const delta = quantity((await readBody()).quantity)
-    await transaction(db, async (connection) => {
-      const [[part]] = await connection.execute('SELECT quantity,unit_price_minor FROM inventory_parts WHERE id=? FOR UPDATE', [stockId])
-      if (!part) throw error(404, 'Part not found.')
-      const next = part.quantity + delta
-      if (next > 1_000_000_000) throw error(409, 'Stock limit exceeded.')
-      await connection.execute('UPDATE inventory_parts SET quantity=? WHERE id=?', [next, stockId])
-      await connection.execute('INSERT INTO inventory_movements (part_id,actor_id,quantity_delta,unit_price_minor) VALUES (?,?,?,?)',
-        [stockId, user.id, delta, part.unit_price_minor])
-    })
+    await transaction(db, (connection) => moveStock(connection,
+      { partId: stockId, actor: user.id, delta, source: 'adjustment', reason: 'Stock added' }))
     send(200, { adjusted: true })
     return true
   }
@@ -73,11 +92,7 @@ export async function commerce({ db, user, path, search, method, readBody, field
     await transaction(db, async (connection) => {
       const repair = await findRepair(connection, repairId, true)
       if (!['diagnosing', 'repairing', 'testing'].includes(repair.status)) throw error(409, 'Parts can be used during diagnosis, repair or testing.')
-      const [[part]] = await connection.execute('SELECT quantity,unit_price_minor FROM inventory_parts WHERE id=? FOR UPDATE', [id])
-      if (!part || part.quantity < used) throw error(409, 'Insufficient stock.')
-      await connection.execute('UPDATE inventory_parts SET quantity=quantity-? WHERE id=?', [used, id])
-      await connection.execute('INSERT INTO inventory_movements (part_id,actor_id,repair_id,quantity_delta,unit_price_minor) VALUES (?,?,?,?,?)',
-        [id, user.id, repairId, -used, part.unit_price_minor])
+      await moveStock(connection, { partId: id, actor: user.id, delta: -used, source: 'repair', sourceId: repairId, repair: repairId })
     })
     send(201, { recorded: true })
     return true
@@ -87,21 +102,7 @@ export async function commerce({ db, user, path, search, method, readBody, field
     const input = await readBody()
     const labour = amount(input.labour_minor)
     const discount = amount(input.discount_minor)
-    const id = await transaction(db, async (connection) => {
-      const repair = await findRepair(connection, repairId, true)
-      if (repair.status !== 'completed') throw error(409, 'Complete the repair before invoicing.')
-      const [[usage]] = await connection.execute(`SELECT COALESCE(SUM(-quantity_delta * unit_price_minor),0) AS total
-        FROM inventory_movements WHERE repair_id=?`, [repairId])
-      const parts = amount(usage.total)
-      if (discount > parts + labour) throw error(400, 'Discount exceeds labour and parts.')
-      const total = computeDocument({ labourCost: labour, partsCost: parts, discount }, false).total
-      const [result] = await connection.execute('INSERT INTO repair_invoices (repair_id,actor_id,labour_minor,parts_minor,discount_minor,total_minor) VALUES (?,?,?,?,?,?)',
-        [repairId, user.id, labour, parts, discount, total])
-      const [[owner]] = await connection.execute('SELECT d.customer_id FROM repair_jobs j JOIN repair_devices d ON d.id=j.device_id WHERE j.id=?', [repairId])
-      await connection.execute('INSERT INTO customer_notifications (recipient_id,repair_id,message) VALUES (?,?,?)',
-        [owner.customer_id, repairId, 'Your repair invoice is available.'])
-      return result.insertId
-    })
+    const id = await transaction(db, (connection) => issueRepairInvoice(connection, { repairId, actor: user.id, labour, discount }, error))
     send(201, { id })
     return true
   }
@@ -132,17 +133,38 @@ export async function commerce({ db, user, path, search, method, readBody, field
   if (path === '/api/reports' && method === 'GET') {
     requireAdmin()
     const range = search.get('range') ?? 'today'
-    const start = { today: 'UTC_DATE()', week: 'UTC_DATE() - INTERVAL 6 DAY', all: "'1970-01-01'" }[range]
-    if (!['today', 'week', 'all'].includes(range)) throw error(400, 'Unknown report range.')
-    const [[repairs], [payments], [stock], [workload]] = await Promise.all([
+    const starts = { today: 'UTC_DATE()', week: 'UTC_DATE() - INTERVAL 6 DAY', month: 'DATE_FORMAT(UTC_DATE(),\'%Y-%m-01\')', all: "'1970-01-01'" }
+    if (!Object.hasOwn(starts, range)) throw error(400, 'Unknown report range.')
+    const start = starts[range]
+    const [[repairs], [[payments]], [[stock]], [workload], [[business]], [categories], [trend]] = await Promise.all([
       db.query(`SELECT status, COUNT(*) AS count FROM repair_jobs WHERE created_at >= ${start} GROUP BY status`),
       db.query(`SELECT COALESCE(SUM(amount_minor),0) AS collected_minor FROM invoice_payments WHERE created_at >= ${start}`),
-      db.query('SELECT COUNT(*) AS low_stock FROM inventory_parts WHERE quantity <= reorder_level'),
-      db.query(`SELECT a.display_name,COUNT(j.id) AS active_jobs FROM accounts a
-        LEFT JOIN repair_jobs j ON j.technician_id=a.id AND j.status <> 'completed'
+      db.query(`SELECT COUNT(*) AS low_stock FROM inventory_parts p LEFT JOIN product_details d ON d.part_id=p.id
+        WHERE p.quantity<=p.reorder_level AND COALESCE(d.is_service,FALSE)=FALSE AND COALESCE(d.archived,FALSE)=FALSE`),
+      db.query(`SELECT a.id,a.display_name,COUNT(CASE WHEN j.status NOT IN ('completed','collected','cancelled') THEN 1 END) AS active_jobs,
+        COUNT(CASE WHEN j.status IN ('completed','collected') THEN 1 END) AS completed_jobs FROM accounts a
+        LEFT JOIN repair_jobs j ON j.technician_id=a.id
         WHERE a.role='technician' AND a.active=TRUE GROUP BY a.id,a.display_name ORDER BY a.display_name`),
-    ]).then((rows) => rows.map(([data]) => data))
-    send(200, { repairs, collected_minor: payments.collected_minor, low_stock: stock.low_stock, workload })
+      db.query(`SELECT
+        (SELECT COUNT(*) FROM accounts WHERE role='customer') AS customers,
+        (SELECT COUNT(*) FROM repair_jobs) AS jobs,
+        (SELECT COUNT(*) FROM repair_jobs WHERE status='received') AS pending,
+        (SELECT COUNT(*) FROM repair_jobs WHERE status IN ('diagnosing','repairing','testing')) AS active,
+        (SELECT COUNT(*) FROM repair_jobs WHERE status IN ('completed','collected')) AS completed,
+        (SELECT COUNT(*) FROM inventory_parts p LEFT JOIN product_details d ON d.part_id=p.id
+          WHERE COALESCE(d.archived,FALSE)=FALSE) AS inventory_parts,
+        (SELECT COALESCE(SUM(i.total_minor-COALESCE((SELECT SUM(p.amount_minor) FROM invoice_payments p WHERE p.invoice_id=i.id),0)),0)
+          FROM repair_invoices i) AS outstanding_minor,
+        (SELECT ROUND(AVG(TIMESTAMPDIFF(MINUTE,j.created_at,e.completed_at))) FROM repair_jobs j
+          JOIN (SELECT repair_id,MAX(created_at) AS completed_at FROM repair_events WHERE status='completed' GROUP BY repair_id) e
+          ON e.repair_id=j.id) AS average_minutes`),
+      db.query(`SELECT d.category, COUNT(*) AS count FROM repair_jobs j JOIN repair_devices d ON d.id=j.device_id
+        WHERE j.created_at>=${start} GROUP BY d.category ORDER BY count DESC,d.category`),
+      db.query(`SELECT DATE_FORMAT(created_at, '%x-W%v') AS week, SUM(amount_minor) AS total_minor
+        FROM invoice_payments WHERE created_at>=UTC_DATE()-INTERVAL 89 DAY GROUP BY week ORDER BY week`),
+    ])
+    send(200, { repairs, collected_minor: payments.collected_minor, low_stock: stock.low_stock, workload,
+      business, categories, trend })
     return true
   }
   return false

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useDb, useQuery } from '../../db/store'
+import type { ExpenseInput } from '../../db/repository'
 import { formatLKR } from '../../lib/format'
 import { downloadText, stamp } from '../../lib/download'
 import { toCsv } from '../../csv/pipeline'
@@ -11,9 +12,11 @@ const CATEGORY_LABEL: Record<ExpenseCategory, string> = {
   internet: 'Internet',
   salaries: 'Salaries',
   transport: 'Transport',
+  parts: 'Parts',
   tools: 'Tools',
   consumables: 'Consumables',
   maintenance: 'Maintenance',
+  marketing: 'Marketing',
   other: 'Other',
 }
 
@@ -39,9 +42,10 @@ const todayIso = () => new Date().toISOString().slice(0, 10)
  * one is added against it, so the books still show what was recorded and then
  * withdrawn.
  */
-export function ExpensesPage({ branchId, actorId }: {
+export function ExpensesPage({ branchId, actorId, correct }: {
   branchId: string
   actorId: string
+  correct?: (id: string, value: ExpenseInput & { reason: string }) => Promise<unknown>
 }) {
   const { db, bump } = useDb()
   const [busy, setBusy] = useState(false)
@@ -53,12 +57,14 @@ export function ExpensesPage({ branchId, actorId }: {
   const [description, setDescription] = useState('')
   const [method, setMethod] = useState<PaymentMethodId>('cash')
   const [spentAt, setSpentAt] = useState(todayIso())
+  const [editing, setEditing] = useState('')
+  const [correctionReason, setCorrectionReason] = useState('')
 
   const [filterCategory, setFilterCategory] = useState('')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
 
-  const { data, loading } = useQuery(
+  const { data, error: loadError, loading } = useQuery(
     async (d) => d.expenses.list({
       branchId,
       category: filterCategory ? (filterCategory as ExpenseCategory) : undefined,
@@ -68,7 +74,7 @@ export function ExpensesPage({ branchId, actorId }: {
     [branchId, filterCategory, from, to],
   )
 
-  const expenses = data ?? []
+  const expenses = (data ?? []) as Array<NonNullable<typeof data>[number] & { reversed?: boolean }>
 
   const byCategory = useMemo(() => {
     const map = new Map<ExpenseCategory, number>()
@@ -81,8 +87,8 @@ export function ExpensesPage({ branchId, actorId }: {
   const total = useMemo(() => expenses.reduce((sum, e) => sum + e.amount, 0), [expenses])
 
   const cents = (rupees: string) => {
-    const n = Number(rupees.replace(/[^0-9.]/g, ''))
-    return Number.isFinite(n) ? Math.round(n * 100) : 0
+    const normalized = rupees.replaceAll(',', '').trim()
+    return /^\d+(\.\d{1,2})?$/.test(normalized) ? Math.round(Number(normalized) * 100) : 0
   }
 
   const record = async () => {
@@ -95,7 +101,7 @@ export function ExpensesPage({ branchId, actorId }: {
     setError('')
     setDone('')
     try {
-      await db.expenses.create({
+      const input = {
         branchId,
         category,
         amount: value,
@@ -103,8 +109,16 @@ export function ExpensesPage({ branchId, actorId }: {
         method,
         spentAt: new Date(`${spentAt}T12:00:00.000Z`).toISOString(),
         recordedBy: actorId,
-      })
-      setDone(`${CATEGORY_LABEL[category]} expense of ${formatLKR(value)} recorded.`)
+      }
+      if (editing && correct) {
+        await correct(editing, { ...input, reason: correctionReason.trim() })
+        setDone('Expense corrected with a reversal and replacement.')
+      } else {
+        await db.expenses.create(input)
+        setDone(`${CATEGORY_LABEL[category]} expense of ${formatLKR(value)} recorded.`)
+      }
+      setEditing('')
+      setCorrectionReason('')
       setAmount('')
       setDescription('')
       bump()
@@ -152,12 +166,13 @@ export function ExpensesPage({ branchId, actorId }: {
       <div className="card" style={{ marginBottom: 14 }}>
         <div className="card-head table-title">
           <div>
-            <h2>Record an expense</h2>
+            <h2>{editing ? 'Correct an expense' : 'Record an expense'}</h2>
             <p>What the business costs to run. Parts used on a repair are recorded against the repair, not here.</p>
           </div>
         </div>
 
         {error && <p className="danger-text" role="alert">{error}</p>}
+        {loadError && <p className="danger-text" role="alert">{loadError}</p>}
         {done && <p className="success-text" role="status">{done}</p>}
 
         <div className="form-actions">
@@ -188,7 +203,9 @@ export function ExpensesPage({ branchId, actorId }: {
           <label>Date spent
             <input type="date" value={spentAt} onChange={(e) => setSpentAt(e.target.value)} />
           </label>
-          <button className="btn" onClick={record} disabled={busy}>Record</button>
+          {editing && <label>Reason for correction<input value={correctionReason} onChange={(e) => setCorrectionReason(e.target.value)}/></label>}
+          <button className="btn" onClick={record} disabled={busy || (!!editing && !correctionReason.trim())}>{editing ? 'Save correction' : 'Record'}</button>
+          {editing && <button className="btn secondary" onClick={() => { setEditing(''); setAmount(''); setDescription(''); setCorrectionReason('') }}>Cancel edit</button>}
         </div>
         <p className="muted">
           The date is when the money was spent, not the day it was typed in — a rent payment entered late still belongs
@@ -228,9 +245,10 @@ export function ExpensesPage({ branchId, actorId }: {
         {loading && <p className="muted"><span className="spinner" aria-hidden="true" />Loading expenses…</p>}
 
         {byCategory.length > 0 && (
-          <div className="info-list" style={{ marginBottom: 14 }}>
+          <div className="info-list" style={{ marginBottom: 14 }} aria-label="Spending by category">
+            <h3>Spending by category</h3>
             {byCategory.map(([cat, sum]) => (
-              <div key={cat}><span>{CATEGORY_LABEL[cat]}</span><strong>{formatLKR(sum)}</strong></div>
+              <div key={cat}><span>{CATEGORY_LABEL[cat]} <meter min={0} max={Math.max(1, ...byCategory.map(([, value]) => value))} value={Math.max(0, sum)} aria-label={CATEGORY_LABEL[cat]} /></span><strong>{formatLKR(sum)}</strong></div>
             ))}
           </div>
         )}
@@ -259,9 +277,14 @@ export function ExpensesPage({ branchId, actorId }: {
                   </td>
                   <td>{expense.recordedBy}</td>
                   <td>
-                    {expense.amount > 0 && (
+                    {expense.amount > 0 && !expense.reversed && <>
+                      {correct && <button className="btn secondary" disabled={busy} onClick={() => {
+                        setEditing(expense.id); setCategory(expense.category); setDescription(expense.description); setMethod(expense.method)
+                        setAmount((expense.amount / 100).toFixed(2)); setSpentAt(expense.spentAt.slice(0, 10))
+                      }}>Edit expense</button>}
                       <button className="btn secondary" disabled={busy} onClick={() => reverse(expense.id)}>Reverse</button>
-                    )}
+                    </>}
+                    {expense.reversed && <span>Reversed</span>}
                   </td>
                 </tr>
               ))}

@@ -14,7 +14,7 @@ type Store = {
 
 const StoreContext = createContext<Store | null>(null)
 
-export function DbProvider({ children }: { children: ReactNode }) {
+export function DbProvider({ children, database = db }: { children: ReactNode; database?: Db }) {
   const [ready, setReady] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [version, setVersion] = useState(0)
@@ -22,7 +22,7 @@ export function DbProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false
-    db.ready()
+    database.ready()
       .then(() => {
         if (!cancelled) setReady(true)
       })
@@ -32,10 +32,10 @@ export function DbProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [database])
 
   return (
-    <StoreContext.Provider value={{ db, ready, error, version, bump }}>
+    <StoreContext.Provider value={{ db: database, ready, error, version, bump }}>
       {children}
     </StoreContext.Provider>
   )
