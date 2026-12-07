@@ -1,0 +1,30 @@
+{
+  "fault_classification": {
+    "model": "RandomForestClassifier",
+    "rows_total": 1200,
+    "rows_test": 240,
+    "accuracy": 0.592,
+    "precision_macro": 0.529,
+    "recall_macro": 0.572,
+    "f1_macro": 0.54
+  },
+  "cost_estimation_lkr": {
+    "model": "RandomForestRegressor",
+    "target": "cost_lkr",
+    "rows_total": 900,
+    "rows_test": 180,
+    "mae": 2569.8,
+    "rmse": 4074.78,
+    "r2": 0.94
+  },
+  "time_estimation_hours": {
+    "model": "RandomForestRegressor",
+    "target": "hours",
+    "rows_total": 900,
+    "rows_test": 180,
+    "mae": 0.35,
+    "rmse": 0.56,
+    "r2": 0.959
+  },
+  "dataset_note": "Metrics are computed on SYNTHETIC generated datasets (see ai/datasets/generate_datasets.py), not on real repair history."
+}

@@ -1,62 +1,90 @@
-# FixFlow
+# FixFlow — AI-Powered Repair Management System
 
-Repair-shop management UI — repairs, inventory, POS, billing and a customer portal in one
-role-aware workspace. Built as a **front-end prototype**: all data is mock data held in React
-state, and there is no backend, database or real authentication yet.
+FixFlow is a repair-shop management system built for a BSc (Hons) Software Engineering
+project at CINEC Campus. It manages the complete repair-shop workflow: repair jobs,
+inventory, point-of-sale, billing, purchasing, warranties, a customer portal and
+AI-assisted fault diagnosis with cost/time estimation.
 
-Everything lives in [`FixFlow UI Design/`](./FixFlow%20UI%20Design).
+**New here? Read [START_HERE.md](./START_HERE.md) first.**
 
-## Stack
+## Technology Stack (per the academic proposal)
 
-React 19 · TypeScript · Vite 8 · Tailwind CSS v4 (via `@tailwindcss/vite`)
+| Layer | Technology | Where it lives |
+|-------|-----------|----------------|
+| Frontend | **React.js** (React 19 + TypeScript + Vite + Tailwind CSS) | [`frontend/`](./frontend) |
+| Backend | **Node.js** (Express + TypeScript) | [`backend/`](./backend) |
+| Database | **MySQL** (database `fixflow_demo`) | [`database/`](./database) |
+| AI / ML | **Python ML** (scikit-learn Random Forest models) | [`ai/`](./ai) |
+| Communication | **REST API** (`/api/*` JSON endpoints) | [`backend/src/routes/`](./backend/src/routes) |
+| Authentication | **JWT** (HS256) + bcrypt password hashing | [`backend/src/authentication/`](./backend/src/authentication) |
+| File storage | Cloud storage adapter (S3-compatible) | [`backend/src/services/fileStorageService.ts`](./backend/src/services/fileStorageService.ts) |
+| Architecture | **Three-layer** (Presentation → Business → Data) | [docs/architecture/SYSTEM_ARCHITECTURE.md](./docs/architecture/SYSTEM_ARCHITECTURE.md) |
+| UI/UX prototyping | **Figma** | [`frontend/.figma/`](./frontend/.figma) (design-time tooling) |
 
-## Getting started
+## Quick Start
 
-```bash
-cd "FixFlow UI Design"
-npm install
-npm run dev        # http://localhost:8443
+**Windows (recommended for the demo):**
+
+```bat
+START_DEMO.bat
 ```
 
-| Script              | What it does                                    |
-| ------------------- | ----------------------------------------------- |
-| `npm run dev`       | Vite dev server with HMR                        |
-| `npm run typecheck` | `tsc --noEmit` — type errors fail the build     |
-| `npm run build`     | typecheck, then production build to `dist/`     |
-| `npm run preview`   | Serve the production build                      |
-| `npm run format`    | Format with `oxfmt`                             |
+**Linux / macOS:**
 
-Set `PORT` to change the dev/preview port. If you open the app through a proxy or preview
-hostname, set `FIGMA_DEV_SERVER_ALLOWED_HOSTS` to a comma-separated host list — otherwise
-Vite 8 rejects the unknown `Host` header with a 403.
+```bash
+./start_demo.sh
+```
 
-## Demo accounts
+Then open **http://localhost:8443**. Full instructions (including manual start-up and
+troubleshooting): [docs/STARTUP_GUIDE.md](./docs/STARTUP_GUIDE.md).
 
-Sign in with any role below; the password is `Demo@123` for all of them.
+**Demo accounts** — password for all: `Demo@123`
 
-| Role       | Email                       | Sees                                            |
-| ---------- | --------------------------- | ----------------------------------------------- |
-| Admin      | `admin@fixflow.com`         | All branches, every module                      |
-| Manager    | `manager@fixflow.com`       | Colombo 03 branch only                          |
-| Technician | `technician@fixflow.com`    | Only repairs assigned to them; no pricing       |
-| Cashier    | `cashier@fixflow.com`       | POS, payments, branch register                  |
-| Customer   | `customer@fixflow.com`      | Only their own repairs, estimates and warranty  |
+| Role | Email |
+|------|-------|
+| Admin (all branches) | `admin@fixflow.com` |
+| Manager (Colombo / Kandy) | `manager@fixflow.com` / `manager2@fixflow.com` |
+| Technicians | `technician@fixflow.com`, `technician2@fixflow.com`, `technician3@fixflow.com` |
+| Cashier | `cashier@fixflow.com` |
+| Customer portal | `customer1@fixflow.com` … `customer12@fixflow.com` |
 
-## Known limitations
+## Repository Map
 
-These are prototype gaps, not bugs — flagging them so nobody mistakes this for production-ready.
+```
+frontend/   React.js UI — pages, components, business rules, API client
+backend/    Node.js REST API — routes, authentication, database access, AI proxy
+database/   MySQL schema (schema.sql) and demo data (seedDemoData.ts + SQL snapshot)
+ai/         Python AI service — rule engine + ML models (training, models, predictions)
+tests/      Automated tests — frontend e2e, backend API, database integrity, AI/ML
+scripts/    Helper scripts — local database server, service control, diagnostics
+docs/       All guides: architecture, database, AI, compliance report, viva guide
+```
 
-- **No backend.** Every list, total and chart is hard-coded sample data in `src/App.tsx`.
-  Nothing is saved when you create a repair, complete a sale or adjust stock.
-- **Authentication is fake.** Credentials are checked in the browser and the session is a plain
-  JSON blob in `localStorage`, so anyone can edit their role there and unlock the Admin UI.
-  Role scoping is a UI convenience, not a security boundary — real authorization has to live
-  on a server.
-- **Many screens are shells.** Repairs, POS, inventory, repair details and AI diagnosis are
-  fleshed out; the remaining nav pages render a `ModulePreview` placeholder. Tab switches on
-  the repair-detail page change the heading but not the content.
-- **Not verified by tests.** There is no test runner, linter or CI configured yet.
-- **Duplicate lockfiles.** Both `package-lock.json` and `pnpm-lock.yaml` are committed, so npm
-  and pnpm installs can drift. Pick one package manager and delete the other lockfile.
-- **Fonts load from Google Fonts** at runtime (`src/index.css`), which adds a third-party
-  request and a flash of fallback text.
+Detailed folder-by-folder explanation: [PROJECT_STRUCTURE.md](./PROJECT_STRUCTURE.md).
+Feature-by-feature code map: [CODEBASE_GUIDE.md](./CODEBASE_GUIDE.md).
+
+## Documentation
+
+| Document | What it answers |
+|----------|----------------|
+| [START_HERE.md](./START_HERE.md) | What is FixFlow and how does it work? |
+| [PROJECT_STRUCTURE.md](./PROJECT_STRUCTURE.md) | Where is every file and folder? |
+| [CODEBASE_GUIDE.md](./CODEBASE_GUIDE.md) | Where is each feature implemented? |
+| [TECHNOLOGY_GUIDE.md](./TECHNOLOGY_GUIDE.md) | Why each technology, in simple terms |
+| [docs/STARTUP_GUIDE.md](./docs/STARTUP_GUIDE.md) | How to run everything |
+| [docs/architecture/SYSTEM_ARCHITECTURE.md](./docs/architecture/SYSTEM_ARCHITECTURE.md) | Three-layer architecture + diagrams |
+| [docs/diagrams/SYSTEM_FLOWS.md](./docs/diagrams/SYSTEM_FLOWS.md) | Step-by-step execution flows |
+| [docs/DATABASE_GUIDE.md](./docs/DATABASE_GUIDE.md) | MySQL schema, tables, demo data |
+| [docs/AI_IMPLEMENTATION_GUIDE.md](./docs/AI_IMPLEMENTATION_GUIDE.md) | ML workflow, models, predictions |
+| [docs/TECHNOLOGY_COMPLIANCE_REPORT.md](./docs/TECHNOLOGY_COMPLIANCE_REPORT.md) | Proposal compliance matrix |
+| [docs/FILE_MIGRATION_MAP.md](./docs/FILE_MIGRATION_MAP.md) | Old → new file paths |
+| [docs/SIMPLE_PROJECT_EXPLANATION.md](./docs/SIMPLE_PROJECT_EXPLANATION.md) | Presentation & viva preparation |
+| [docs/REGRESSION_TEST_REPORT.md](./docs/REGRESSION_TEST_REPORT.md) | Test results after restructuring |
+
+## Data Safety
+
+- Migrations only **create missing tables** — there are no destructive migrations.
+- The demo seeder is **idempotent** — running it twice inserts nothing, and it never
+  deletes or overwrites existing rows.
+- Application records live in MySQL and survive restarts of the frontend, backend
+  and database. See [docs/DATABASE_GUIDE.md](./docs/DATABASE_GUIDE.md).
