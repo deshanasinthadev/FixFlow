@@ -13,7 +13,7 @@ Push-Location -LiteralPath $root
 try {
     switch ($Component) {
         ConnectedFrontend {
-            Set-Location -LiteralPath 'FixFlow UI Design'
+            Set-Location -LiteralPath 'frontend/connected'
             $env:VITE_FIXFLOW_API = $ApiOrigin
             npm.cmd run dev -- --host 127.0.0.1 --port 4179 --strictPort
         }
@@ -29,7 +29,7 @@ try {
             npm.cmd run dev
         }
         Prototype {
-            Set-Location -LiteralPath 'FixFlow UI Design'
+            Set-Location -LiteralPath 'frontend/connected'
             npm.cmd run dev -- --host 127.0.0.1 --port 4178 --strictPort
         }
     }

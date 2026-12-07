@@ -1,12 +1,12 @@
 # Technology stack verification
 
-> Earlier project notes. [Current technology compliance report](TECHNOLOGY_COMPLIANCE_REPORT.md).
+> Earlier project notes. [Current technology compliance report](./TECHNOLOGY_COMPLIANCE_REPORT.md).
 
 Slide 12 names the technologies below. Slide 11 describes the three layers.
 
 | Technology | Implemented usage | Status |
 |---|---|---|
-| React | `FixFlow UI Design/src/main.tsx` mounts the existing local workspace or the connected React workspace selected by `VITE_FIXFLOW_API`. | PASS for compilation |
+| React | `frontend/connected/src/main.tsx` mounts the existing local workspace or the connected React workspace selected by `VITE_FIXFLOW_API`. | PASS for compilation |
 | Node.js REST | `server/index.mjs` uses Node HTTP and the MySQL driver. The frontend calls its JSON endpoints. | BLOCKED for connected runtime verification |
 | MySQL | `server/config/mysql-connection.mjs` connects through mysql2. `database/migrations/001-core.sql` uses InnoDB tables, foreign keys, and indexes. | BLOCKED for migration and transaction verification |
 | Python ML | `ai/repair_prediction_model.py` trains a statistical classifier and derives cost and duration from labeled neighbors. `ai/prediction_api.py` serves a model artifact. | PASS for algorithm unit test. BLOCKED for actual training, evaluation, and deployment. |

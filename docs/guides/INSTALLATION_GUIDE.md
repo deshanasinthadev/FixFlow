@@ -1,13 +1,13 @@
 # Installation and user guide
 
-> Earlier project notes. [Current startup guide](STARTUP_GUIDE.md).
+> Earlier project notes. [Current startup guide](./STARTUP_GUIDE.md).
 
 ## Local workspace
 
 Use Node 24 on Windows and run the following from the app directory. Leave `VITE_FIXFLOW_API` unset for sample-data workflows.
 
 ```powershell
-Set-Location 'FixFlow UI Design'
+Set-Location 'frontend/connected'
 corepack.cmd pnpm@10.34.3 install --frozen-lockfile
 npm.cmd run typecheck
 npm.cmd test

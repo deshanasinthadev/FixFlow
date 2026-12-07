@@ -1,6 +1,6 @@
 # FixFlow university demonstration
 
-With the configured MySQL instance running, run `.\START_DEMO.bat` from the repository root. Open [the connected demo](http://127.0.0.1:4179/) and look for **Demo Mode** on the sign-in screen. This workspace uses the isolated `fixflow_demo` MySQL database. Its people, repairs, messages and payments are synthetic. [Startup guide](STARTUP_GUIDE.md)
+With the configured MySQL instance running, run `.\START_DEMO.bat` from the repository root. Open [the connected demo](http://127.0.0.1:4179/) and look for **Demo Mode** on the sign-in screen. This workspace uses the isolated `fixflow_demo` MySQL database. Its people, repairs, messages and payments are synthetic. [Startup guide](./STARTUP_GUIDE.md)
 
 | Role | Email | Password |
 | --- | --- | --- |
@@ -38,7 +38,7 @@ npm.cmd --prefix server run demo:start
 
 ```powershell
 $env:VITE_FIXFLOW_API = 'http://127.0.0.1:4190'
-npm.cmd --prefix 'FixFlow UI Design' run dev -- --host 127.0.0.1 --port 4179 --strictPort
+npm.cmd --prefix 'frontend/connected' run dev -- --host 127.0.0.1 --port 4179 --strictPort
 ```
 
 Use these checks before presenting.
@@ -57,7 +57,7 @@ With Node.js 24, Python 3.10+ and a loopback MySQL 8 instance available, install
 
 ```powershell
 npm.cmd --prefix server ci
-npm.cmd --prefix 'FixFlow UI Design' ci
+npm.cmd --prefix 'frontend/connected' ci
 Copy-Item server/.env.demo.example server/.env.demo
 ```
 
@@ -148,10 +148,10 @@ Push-Location server
 node --env-file=.env.demo --test
 Pop-Location
 & 'C:/Users/Bishop/AppData/Local/Programs/Python/Python313/python.exe' -B -m unittest discover -s ai
-npm.cmd --prefix 'FixFlow UI Design' run typecheck
-npm.cmd --prefix 'FixFlow UI Design' test
+npm.cmd --prefix 'frontend/connected' run typecheck
+npm.cmd --prefix 'frontend/connected' test
 $env:VITE_FIXFLOW_API = 'http://127.0.0.1:4190'
-npm.cmd --prefix 'FixFlow UI Design' run build
+npm.cmd --prefix 'frontend/connected' run build
 ```
 
 The MySQL integration test requires a separately created `fixflow_test_demo` schema and privileges on that schema. On this workstation it is available. To run the browser workflow, use a fresh seeded `fixflow_demo_rehearsal` database, start its API and Vite on separate ports with matching origins, then run from the repository root.

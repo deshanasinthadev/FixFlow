@@ -1,6 +1,6 @@
 # FixFlow academic project status
 
-> Earlier project notes. [Current technology compliance report](TECHNOLOGY_COMPLIANCE_REPORT.md).
+> Earlier project notes. [Current technology compliance report](../architecture/TECHNOLOGY_COMPLIANCE_REPORT.md).
 
 **Partial implementation. Full proposal compliance is unverified.**
 
@@ -20,12 +20,12 @@ The connected mode includes scoped tracking, stock and parts usage, quality chec
 
 ## Documentation
 
-- [Proposal compliance matrix](PROPOSAL_COMPLIANCE_REPORT.md)
-- [Technology stack and architecture](TECHNOLOGY_STACK_VERIFICATION.md)
-- [Functional tests](FUNCTIONAL_TEST_REPORT.md)
-- [AI and ML](AI_AND_ML_DOCUMENTATION.md)
-- [Technician allocation](SMART_ALLOCATION_DOCUMENTATION.md)
-- [MySQL and entity relationships](DATABASE_DOCUMENTATION.md)
-- [REST endpoints and sequence](API_DOCUMENTATION.md)
-- [Security](SECURITY_AUDIT.md)
-- [Installation and user guide](INSTALLATION_GUIDE.md)
+- [Proposal compliance matrix](./PROPOSAL_COMPLIANCE_REPORT.md)
+- [Technology stack and architecture](../architecture/TECHNOLOGY_STACK_VERIFICATION.md)
+- [Functional tests](../testing/FUNCTIONAL_TEST_REPORT.md)
+- [AI and ML](../ai/AI_AND_ML_DOCUMENTATION.md)
+- [Technician allocation](../ai/SMART_ALLOCATION_DOCUMENTATION.md)
+- [MySQL and entity relationships](../database/DATABASE_DOCUMENTATION.md)
+- [REST endpoints and sequence](../api/API_DOCUMENTATION.md)
+- [Security](./SECURITY_AUDIT.md)
+- [Installation and user guide](../guides/INSTALLATION_GUIDE.md)

@@ -1,9 +1,9 @@
 # Copilot setup
 
-Follow [Installation and user guide](INSTALLATION_GUIDE.md) to configure an isolated MySQL database, JWT secret and exact frontend origin. The Node service creates Copilot tables through `database/migrations/001-core.sql`. Configure the connected React build with the public API origin.
+Follow [Installation and user guide](../guides/INSTALLATION_GUIDE.md) to configure an isolated MySQL database, JWT secret and exact frontend origin. The Node service creates Copilot tables through `database/migrations/001-core.sql`. Configure the connected React build with the public API origin.
 
 ```powershell
-Set-Location 'FixFlow UI Design'
+Set-Location 'frontend/connected'
 $env:VITE_FIXFLOW_API = 'http://127.0.0.1:4190'
 npm.cmd run build
 npm.cmd run preview -- --host 127.0.0.1 --port 4179

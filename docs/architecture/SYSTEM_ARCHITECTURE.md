@@ -2,9 +2,9 @@
 
 | Layer | Connected project | Next.js demo |
 |---|---|---|
-| Presentation | React/Vite. [ConnectedWorkspace.tsx](<FixFlow UI Design/src/app/ConnectedWorkspace.tsx>) and [feature modules](<FixFlow UI Design/src/modules/>). | React App Router in [page.tsx](frontend/src/app/page.tsx) with [feature components](frontend/src/components/). |
-| Business logic | Node HTTP, JWT and [services](server/services/). Calls [Python inference](ai/prediction_api.py) on loopback. | [Route Handlers](frontend/src/app/api/) with [server services](frontend/src/server/) and the same Python endpoint. |
-| Data | [MySQL migrations](database/migrations/), [mysql2 connection](server/config/mysql-connection.mjs) and optional [private bucket](server/config/cloud-storage.mjs). | [Drizzle MySQL schema](frontend/src/server/database/schema.ts) and [pool](frontend/src/server/database/demo-connection.ts) for the isolated demo schema. |
+| Presentation | React/Vite. [ConnectedWorkspace.tsx](<../../frontend/connected/src/app/ConnectedWorkspace.tsx>) and [feature modules](<../../frontend/connected/src/modules>). | React App Router in [page.tsx](../../frontend/src/app/page.tsx) with [feature components](../../frontend/src/components). |
+| Business logic | Node HTTP, JWT and [services](../../server/services). Calls [Python inference](../../ai/prediction_api.py) on loopback. | [Route Handlers](../../frontend/src/app/api) with [server services](../../frontend/src/server) and the same Python endpoint. |
+| Data | [MySQL migrations](../../database/migrations), [mysql2 connection](../../server/config/mysql-connection.mjs) and optional [private bucket](../../server/config/cloud-storage.mjs). | [Drizzle MySQL schema](../../frontend/src/server/database/schema.ts) and [pool](../../frontend/src/server/database/demo-connection.ts) for the isolated demo schema. |
 
 ~~~mermaid
 flowchart LR
@@ -37,4 +37,4 @@ flowchart LR
 | AI chatbot | `Copilot.tsx` → `POST /api/copilot/conversations/{id}/messages` → `copilot.mjs` → scoped data or Python advice → `copilot_messages` → response and reviewable action draft when applicable. |
 | Cloud receipt | `ExpensesPage.tsx` → `expenseReceipts.ts` → `POST /api/expenses/{id}/receipt` → `expense-receipts.mjs` validates administrator and file → `cloud-storage.mjs` writes the private object → metadata row. |
 
-Read [CODEBASE_GUIDE.md](CODEBASE_GUIDE.md) for links to the exact feature files and routes. The two MySQL workspaces manage separate schemas. The browser-local prototype remains runnable from the Figma Make package.
+Read [CODEBASE_GUIDE.md](./CODEBASE_GUIDE.md) for links to the exact feature files and routes. The two MySQL workspaces manage separate schemas. The browser-local prototype remains runnable from the Figma Make package.

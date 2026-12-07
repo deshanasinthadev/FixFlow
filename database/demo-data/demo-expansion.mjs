@@ -1,4 +1,4 @@
-import { computeDocument } from '../../FixFlow UI Design/src/domain/calculations.ts'
+import { computeDocument } from '../../frontend/connected/src/domain/calculations.ts'
 import { hashPassword } from '../../server/authentication/jwt-and-passwords.mjs'
 import { demoPassword } from '../../server/demo-environment.mjs'
 import { addExpense } from '../../server/services/finance.mjs'

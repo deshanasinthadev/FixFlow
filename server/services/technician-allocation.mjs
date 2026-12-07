@@ -1,4 +1,4 @@
-import { rankTechnicians } from '../../FixFlow UI Design/src/domain/allocation.ts'
+import { rankTechnicians } from '../../frontend/connected/src/domain/allocation.ts'
 
 export async function rankedTechnicians(connection, { repairId = null, category, skills, minutes }) {
   // Add the estimated minutes for each technician's active jobs before ranking.

@@ -1,6 +1,6 @@
 # FixFlow final system audit
 
-> Earlier project notes. [Current regression test report](REGRESSION_TEST_REPORT.md).
+> Earlier project notes. [Current regression test report](../testing/REGRESSION_TEST_REPORT.md).
 
 The existing React/Vite application runs as a browser-local repair workspace. Dexie stores data in IndexedDB under `fixflow.demo.v1`. Firebase Auth, Firestore, Storage and the Firebase service modules are present in source, while the application entry point uses Dexie and demo sign-in. The current build is suitable for isolated demonstrations with sample data. **Production deployment with customer or financial records is blocked.**
 
@@ -66,7 +66,7 @@ Client route and record scoping received defensive review and regression testing
 From the repository root on Windows, use Node 22 or later and the project-pinned pnpm 10.34.3.
 
 ```powershell
-Set-Location 'FixFlow UI Design'
+Set-Location 'frontend/connected'
 corepack.cmd pnpm@10.34.3 install --frozen-lockfile
 corepack.cmd pnpm@10.34.3 run typecheck
 corepack.cmd pnpm@10.34.3 test

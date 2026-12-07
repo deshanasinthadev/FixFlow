@@ -1,13 +1,13 @@
 # FixFlow
 
-FixFlow is a CINEC Campus BSc (Hons) Software Engineering project for electronics repair shops. It brings repair intake, technician assignment, inventory, POS, billing, customer tracking and AI-assisted diagnosis into one workflow.
+FixFlow is a university repair-shop management project for repair intake, technician allocation, inventory, sales, billing and AI-assisted diagnosis.
 
-**New team members should read [START_HERE.md](START_HERE.md) first.**
+**Start with [START_HERE.md](START_HERE.md).** It points to the connected React frontend, Node API, MySQL files, Python AI and one Windows startup command.
 
-- [Startup guide](STARTUP_GUIDE.md) for the connected workspace, local Next.js demo and offline prototype.
-- [Project structure](PROJECT_STRUCTURE.md) and [feature-to-code map](CODEBASE_GUIDE.md) for finding source files.
-- [Technology compliance report](TECHNOLOGY_COMPLIANCE_REPORT.md) and [regression test report](REGRESSION_TEST_REPORT.md) for verified results and outstanding checks.
-- [System architecture](SYSTEM_ARCHITECTURE.md), [database guide](DATABASE_GUIDE.md) and [AI guide](AI_IMPLEMENTATION_GUIDE.md) for implementation details.
-- [Sinhala and English viva guide](SIMPLE_PROJECT_EXPLANATION.md) for the presentation.
+- [Project structure](docs/architecture/PROJECT_STRUCTURE.md)
+- [Feature-to-code map](docs/architecture/CODEBASE_GUIDE.md)
+- [Startup guide](docs/guides/STARTUP_GUIDE.md)
+- [Technology compliance](docs/architecture/TECHNOLOGY_COMPLIANCE_REPORT.md)
+- [Regression test report](docs/testing/REGRESSION_TEST_REPORT.md)
 
-The connected workspace is the path for demonstrating JWT login, MySQL repair workflows and Python integration. The Next.js demo uses its own synthetic MySQL database. The offline Figma Make prototype runs with browser-local sample records.
+The connected React/Vite + Node REST + Python + MySQL workspace is the primary academic demo. The Next.js demo is a separate, preserved alternative with its own MySQL database. The offline prototype is also retained.

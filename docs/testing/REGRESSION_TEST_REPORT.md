@@ -39,12 +39,12 @@ For each table, the verification hashed the sorted serialized rows and compared 
 
 ## Reproduce the checks
 
-Run from the repository root. [Startup guide](STARTUP_GUIDE.md) describes services, dependencies and ports.
+Run from the repository root. [Startup guide](../guides/STARTUP_GUIDE.md) describes services, dependencies and ports.
 
 ~~~powershell
-npm.cmd --prefix 'FixFlow UI Design' run typecheck
-npm.cmd --prefix 'FixFlow UI Design' test
-npm.cmd --prefix 'FixFlow UI Design' run build
+npm.cmd --prefix 'frontend/connected' run typecheck
+npm.cmd --prefix 'frontend/connected' test
+npm.cmd --prefix 'frontend/connected' run build
 npm.cmd --prefix frontend run build
 py -B -m unittest discover -s ai
 

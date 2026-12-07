@@ -1,6 +1,6 @@
 # Proposal compliance matrix
 
-> Earlier project notes. [Current technology compliance report](TECHNOLOGY_COMPLIANCE_REPORT.md).
+> Earlier project notes. [Current technology compliance report](../architecture/TECHNOLOGY_COMPLIANCE_REPORT.md).
 
 Reference reviewed: `Proposal Presentation.pptx` from Downloads. Its title, CINEC Campus degree program and SE2204 module match the brief. The requested filename with the parenthetical suffix was not found.
 

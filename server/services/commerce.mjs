@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { computeDocument } from '../../FixFlow UI Design/src/domain/calculations.ts'
+import { computeDocument } from '../../frontend/connected/src/domain/calculations.ts'
 import { transaction } from '../config/mysql-connection.mjs'
 import { moveStock, wholeNumber } from './operations-store.mjs'
 

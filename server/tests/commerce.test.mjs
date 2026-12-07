@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { wholeNumber } from '../services/commerce.mjs'
-import { computeDocument } from '../../FixFlow UI Design/src/domain/calculations.ts'
+import { computeDocument } from '../../frontend/connected/src/domain/calculations.ts'
 
 const badRequest = (status, message) => Object.assign(new Error(message), { status })
 

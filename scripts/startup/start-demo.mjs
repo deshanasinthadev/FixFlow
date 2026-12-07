@@ -134,7 +134,7 @@ try {
   const backend = launch(node, ['index.mjs'], 'server/', connected)
   await live(new URL('/api/health', api), (body) => JSON.parse(body).demoMode === true, 'Connected API', backend)
   const vite = launch(node, ['node_modules/vite/bin/vite.js', '--host', frontend.hostname, '--port', frontend.port || '80', '--strictPort'],
-    'FixFlow UI Design/', { ...process.env, VITE_FIXFLOW_API: api.origin })
+    'frontend/connected/', { ...process.env, VITE_FIXFLOW_API: api.origin })
   const nextApp = launch(node, ['node_modules/next/dist/bin/next', 'dev', '--webpack', '--hostname', nextSite.hostname, '--port', nextSite.port || '80'],
     'frontend/', next)
   await Promise.all([

@@ -233,7 +233,7 @@ No existing component was removed and no layout was changed.
 ## Setup
 
 ```bash
-cd "FixFlow UI Design"
+cd frontend/connected
 cp .env.example .env        # fill in from Firebase console > Project settings
 pnpm install
 

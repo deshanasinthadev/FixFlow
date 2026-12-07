@@ -1,5 +1,5 @@
 import { transaction } from '../config/mysql-connection.mjs'
-import { shortDocumentReference } from '../../FixFlow UI Design/src/lib/format.ts'
+import { shortDocumentReference } from '../../frontend/connected/src/lib/format.ts'
 import { issueRepairInvoice } from './commerce.mjs'
 import { audit, calendarDate, choice, fail, id, identifier, integer, string } from './operations-store.mjs'
 
