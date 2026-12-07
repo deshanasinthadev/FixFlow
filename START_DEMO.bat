@@ -30,15 +30,15 @@ if errorlevel 1 (
 )
 
 REM ---------- 2. Configuration ------------------------------
-if not exist "server\.env" (
-    copy /y "server\.env.example" "server\.env" >nul
-    echo [OK] Created server\.env from server\.env.example — check DB_USER / DB_PASSWORD if MySQL needs other credentials.
+if not exist "backend\.env" (
+    copy /y "backend\.env.example" "backend\.env" >nul
+    echo [OK] Created backend\.env from backend\.env.example — check DB_USER / DB_PASSWORD if MySQL needs other credentials.
 )
 
 REM ---------- 3. Backend dependencies -----------------------
 echo.
 echo [1/6] Installing backend dependencies...
-cd server
+cd backend
 if not exist node_modules (
     call npm install --no-audit --no-fund
     if errorlevel 1 (
@@ -53,7 +53,7 @@ call npm run ping
 if errorlevel 1 (
     echo [ERROR] Cannot reach the MySQL server.
     echo         - Make sure the MySQL service is running ^(services.msc ^> MySQL^).
-    echo         - Check DB_HOST / DB_PORT / DB_USER / DB_PASSWORD in server\.env.
+    echo         - Check DB_HOST / DB_PORT / DB_USER / DB_PASSWORD in backend\.env.
     echo         - Create the user if needed: CREATE USER 'fixflow'@'localhost' IDENTIFIED BY 'fixflow'; GRANT ALL ON fixflow_demo.* TO 'fixflow'@'localhost';
     exit /b 1
 )
@@ -86,14 +86,14 @@ cd ..
 
 REM ---------- 7. Python AI service --------------------------
 echo [5/6] Preparing the Python AI service...
-if not exist "ai-service\.venv" (
-    %PY% -m venv ai-service\.venv
+if not exist "ai\.venv" (
+    %PY% -m venv ai\.venv
     if errorlevel 1 (
         echo [ERROR] Could not create the Python virtual environment.
         exit /b 1
     )
 )
-"ai-service\.venv\Scripts\python.exe" -m pip install -q -r ai-service\requirements.txt
+"ai\.venv\Scripts\python.exe" -m pip install -q -r ai\requirements.txt
 if errorlevel 1 (
     echo [ERROR] Could not install the Python AI dependencies.
     exit /b 1
@@ -101,9 +101,9 @@ if errorlevel 1 (
 
 REM ---------- 8. Start services -----------------------------
 echo [6/6] Starting services...
-start "FixFlow AI service (port 8090)" /min cmd /k "ai-service\.venv\Scripts\python.exe -m uvicorn app:app --app-dir ai-service --host 0.0.0.0 --port 8090"
-start "FixFlow API (port 5174)" cmd /k "cd /d "%~dp0server" && npm start"
-start "FixFlow frontend (port 8443)" cmd /k "cd /d "%~dp0FixFlow UI Design" && if not exist node_modules npm install && npm run dev"
+start "FixFlow AI service (port 8090)" /min cmd /k "ai\.venv\Scripts\python.exe -m uvicorn app:app --app-dir ai --host 0.0.0.0 --port 8090"
+start "FixFlow API (port 5174)" cmd /k "cd /d "%~dp0backend" && npm start"
+start "FixFlow frontend (port 8443)" cmd /k "cd /d "%~dp0frontend" && if not exist node_modules npm install && npm run dev"
 
 echo.
 echo ============================================================

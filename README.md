@@ -1,85 +1,90 @@
-# FixFlow
+# FixFlow — AI-Powered Repair Management System
 
-Repair-shop management for a small chain — repairs, inventory, POS, billing, purchasing,
-warranties and a customer portal in one role-aware workspace.
+FixFlow is a repair-shop management system built for a BSc (Hons) Software Engineering
+project at CINEC Campus. It manages the complete repair-shop workflow: repair jobs,
+inventory, point-of-sale, billing, purchasing, warranties, a customer portal and
+AI-assisted fault diagnosis with cost/time estimation.
 
-This repository now runs as a **full-stack demo**:
+**New here? Read [START_HERE.md](./START_HERE.md) first.**
 
-| Layer | Tech | Port |
-|-------|------|------|
-| Frontend | React 19 · TypeScript · Vite 8 · Tailwind CSS v4 (`FixFlow UI Design/`) | **8443** |
-| Backend API | Node.js · Express · TypeScript (`server/`) | **5174** |
-| AI diagnostics | Python · FastAPI rule engine (`ai-service/`) | **8090** |
-| Database | MySQL 8, database **`fixflow_demo`** (31 tables) | 3306 |
+## Technology Stack (per the academic proposal)
 
-All demo data is stored **persistently in MySQL** through an idempotent seeder — the app never
-resets or deletes business records, and there is no in-memory or hardcoded-frontend data store.
+| Layer | Technology | Where it lives |
+|-------|-----------|----------------|
+| Frontend | **React.js** (React 19 + TypeScript + Vite + Tailwind CSS) | [`frontend/`](./frontend) |
+| Backend | **Node.js** (Express + TypeScript) | [`backend/`](./backend) |
+| Database | **MySQL** (database `fixflow_demo`) | [`database/`](./database) |
+| AI / ML | **Python ML** (scikit-learn Random Forest models) | [`ai/`](./ai) |
+| Communication | **REST API** (`/api/*` JSON endpoints) | [`backend/src/routes/`](./backend/src/routes) |
+| Authentication | **JWT** (HS256) + bcrypt password hashing | [`backend/src/authentication/`](./backend/src/authentication) |
+| File storage | Cloud storage adapter (S3-compatible) | [`backend/src/services/fileStorageService.ts`](./backend/src/services/fileStorageService.ts) |
+| Architecture | **Three-layer** (Presentation → Business → Data) | [docs/architecture/SYSTEM_ARCHITECTURE.md](./docs/architecture/SYSTEM_ARCHITECTURE.md) |
+| UI/UX prototyping | **Figma** | [`frontend/.figma/`](./frontend/.figma) (design-time tooling) |
 
-## Quick start (for the demo)
+## Quick Start
 
-**Windows**
+**Windows (recommended for the demo):**
 
 ```bat
 START_DEMO.bat
 ```
 
-**Linux/macOS**
+**Linux / macOS:**
 
 ```bash
 ./start_demo.sh
 ```
 
-Then open **http://localhost:8443**. The script verifies MySQL connectivity, runs migrations,
-safely populates missing demo data (idempotent — never resets anything) and starts all three
-services. Details, manual start-up commands and demo accounts: [`docs/evidence/README.md`](./docs/evidence/README.md).
+Then open **http://localhost:8443**. Full instructions (including manual start-up and
+troubleshooting): [docs/STARTUP_GUIDE.md](./docs/STARTUP_GUIDE.md).
 
 **Demo accounts** — password for all: `Demo@123`
 
-- `admin@fixflow.com` (admin, all branches)
-- `manager@fixflow.com` (manager, Colombo) · `manager2@fixflow.com` (manager, Kandy)
-- `technician@fixflow.com` / `technician2@fixflow.com` (Colombo) · `technician3@fixflow.com` (Kandy)
-- `cashier@fixflow.com` (cashier, Colombo)
-- `customer1@fixflow.com` … `customer12@fixflow.com` (customer portal)
+| Role | Email |
+|------|-------|
+| Admin (all branches) | `admin@fixflow.com` |
+| Manager (Colombo / Kandy) | `manager@fixflow.com` / `manager2@fixflow.com` |
+| Technicians | `technician@fixflow.com`, `technician2@fixflow.com`, `technician3@fixflow.com` |
+| Cashier | `cashier@fixflow.com` |
+| Customer portal | `customer1@fixflow.com` … `customer12@fixflow.com` |
 
-## Repository layout
+## Repository Map
 
 ```
-FixFlow UI Design/   Frontend (React 19 + Vite 8 + Tailwind 4) — role-aware UI, all modules
-server/              Backend (Express + mysql2): schema, idempotent seeder, REST API on :5174
-ai-service/          Python FastAPI diagnostics rule engine on :8090
-tools/               Dev utilities: dbctl (local MySQL-wire DB for sandboxed runs), e2e tests
-docs/evidence/       Demo-data fix evidence pack: root cause, SQL counts, screenshots
-START_DEMO.bat       Windows one-click startup (verify → migrate → seed if missing → run)
-start_demo.sh        Linux/macOS twin
+frontend/   React.js UI — pages, components, business rules, API client
+backend/    Node.js REST API — routes, authentication, database access, AI proxy
+database/   MySQL schema (schema.sql) and demo data (seedDemoData.ts + SQL snapshot)
+ai/         Python AI service — rule engine + ML models (training, models, predictions)
+tests/      Automated tests — frontend e2e, backend API, database integrity, AI/ML
+scripts/    Helper scripts — local database server, service control, diagnostics
+docs/       All guides: architecture, database, AI, compliance report, viva guide
 ```
 
-## Frontend scripts
+Detailed folder-by-folder explanation: [PROJECT_STRUCTURE.md](./PROJECT_STRUCTURE.md).
+Feature-by-feature code map: [CODEBASE_GUIDE.md](./CODEBASE_GUIDE.md).
 
-| Script | What it does |
-| ------------------- | ----------------------------------------------- |
-| `npm run dev` | Vite dev server with HMR (`PORT` overrides 8443) |
-| `npm run typecheck` | `tsc --noEmit` — type errors fail the build |
-| `npm run build` | typecheck, then production build to `dist/` |
-| `npm run preview` | Serve the production build |
+## Documentation
 
-Backend scripts (`cd server`): `npm run ping` (DB connectivity), `npm run migrate`,
-`npm run seed` (idempotent), `npm run seed:check`, `npm run counts` (SQL row counts),
-`npm start` (API on 5174).
+| Document | What it answers |
+|----------|----------------|
+| [START_HERE.md](./START_HERE.md) | What is FixFlow and how does it work? |
+| [PROJECT_STRUCTURE.md](./PROJECT_STRUCTURE.md) | Where is every file and folder? |
+| [CODEBASE_GUIDE.md](./CODEBASE_GUIDE.md) | Where is each feature implemented? |
+| [TECHNOLOGY_GUIDE.md](./TECHNOLOGY_GUIDE.md) | Why each technology, in simple terms |
+| [docs/STARTUP_GUIDE.md](./docs/STARTUP_GUIDE.md) | How to run everything |
+| [docs/architecture/SYSTEM_ARCHITECTURE.md](./docs/architecture/SYSTEM_ARCHITECTURE.md) | Three-layer architecture + diagrams |
+| [docs/diagrams/SYSTEM_FLOWS.md](./docs/diagrams/SYSTEM_FLOWS.md) | Step-by-step execution flows |
+| [docs/DATABASE_GUIDE.md](./docs/DATABASE_GUIDE.md) | MySQL schema, tables, demo data |
+| [docs/AI_IMPLEMENTATION_GUIDE.md](./docs/AI_IMPLEMENTATION_GUIDE.md) | ML workflow, models, predictions |
+| [docs/TECHNOLOGY_COMPLIANCE_REPORT.md](./docs/TECHNOLOGY_COMPLIANCE_REPORT.md) | Proposal compliance matrix |
+| [docs/FILE_MIGRATION_MAP.md](./docs/FILE_MIGRATION_MAP.md) | Old → new file paths |
+| [docs/SIMPLE_PROJECT_EXPLANATION.md](./docs/SIMPLE_PROJECT_EXPLANATION.md) | Presentation & viva preparation |
+| [docs/REGRESSION_TEST_REPORT.md](./docs/REGRESSION_TEST_REPORT.md) | Test results after restructuring |
 
-## Demo data & persistence guarantees
+## Data Safety
 
-- Seed data lives in `FixFlow UI Design/src/persistence/seedData.ts` and is written to MySQL by
-  `server/src/seed.ts` with deterministic IDs — re-running the seeder inserts nothing and never
-  deletes anything (proven: second run reports `inserted=0`).
-- `npm run migrate` only creates missing tables (`CREATE TABLE IF NOT EXISTS`) — there are no
-  destructive migrations.
-- Runtime changes (new customers, repairs, POS sales…) sync to MySQL through the API and survive
-  restarts of the frontend, backend and database (see `docs/evidence/README.md` for the test log).
-
-## Where this started
-
-The first commit is the original design-prototype UI with mock data held in React state. The
-current code connects that UI to the MySQL backend, adds the missing data-entry modules
-(POS checkout, sales history, purchasing, customers, devices, finance, expenses, invoices,
-payments, returns/refunds, warranties, claims, reports, notifications, branches, staff, audit
-logs, settings) and wires role-based login.
+- Migrations only **create missing tables** — there are no destructive migrations.
+- The demo seeder is **idempotent** — running it twice inserts nothing, and it never
+  deletes or overwrites existing rows.
+- Application records live in MySQL and survive restarts of the frontend, backend
+  and database. See [docs/DATABASE_GUIDE.md](./docs/DATABASE_GUIDE.md).

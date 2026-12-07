@@ -128,7 +128,7 @@ GET  /api/state
 
 ## 6. Browser evidence (screenshots in this folder)
 
-Automated walkthrough (`tools/e2e/test.cjs`, headless Chromium, 37/37 checks passed) —
+Automated walkthrough (`tests/e2e/test.cjs`, headless Chromium, 37/37 checks passed) —
 logged in as admin and opened **every sidebar page**; each rendered with rows/cards/charts:
 
 | # | File | Shows |

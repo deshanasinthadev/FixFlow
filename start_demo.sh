@@ -16,48 +16,48 @@ PY=python3
 command -v python3 >/dev/null || PY=python
 command -v "$PY" >/dev/null || fail "Python 3.10+ is required (https://python.org)"
 
-if [ ! -f server/.env ]; then
-  cp server/.env.example server/.env
-  echo "[OK] Created server/.env from server/.env.example"
+if [ ! -f backend/.env ]; then
+  cp backend/.env.example backend/.env
+  echo "[OK] Created backend/.env from backend/.env.example"
 fi
 
 say "[1/6] Backend dependencies"
-if [ ! -d server/node_modules ]; then
-  (cd server && npm install --no-audit --no-fund) || fail "npm install failed for the backend"
+if [ ! -d backend/node_modules ]; then
+  (cd backend && npm install --no-audit --no-fund) || fail "npm install failed for the backend"
 fi
 
 say "[2/6] MySQL connectivity"
-(cd server && npm run ping) || fail "Cannot reach MySQL — is the server running? Check DB_* in server/.env"
+(cd backend && npm run ping) || fail "Cannot reach MySQL — is the server running? Check DB_* in backend/.env"
 echo "[OK] MySQL is reachable."
 
 say "[3/6] Database migrations (additive only)"
-(cd server && npm run migrate) || fail "Migration failed"
+(cd backend && npm run migrate) || fail "Migration failed"
 
 say "[4/6] Demo data check"
 set +e
-(cd server && npm run seed:check)
+(cd backend && npm run seed:check)
 status=$?
 set -e
 if [ "$status" -ge 2 ]; then
   echo "[..] Demo records missing — populating (insert-only, never deletes)…"
-  (cd server && npm run seed) || fail "Seeding failed"
+  (cd backend && npm run seed) || fail "Seeding failed"
 else
   echo "[OK] Demo records already present — nothing was changed."
 fi
 
 say "[5/6] Python AI service"
-if [ ! -d ai-service/.venv ]; then
-  "$PY" -m venv ai-service/.venv || fail "Could not create the Python virtual environment"
+if [ ! -d ai/.venv ]; then
+  "$PY" -m venv ai/.venv || fail "Could not create the Python virtual environment"
 fi
-ai-service/.venv/bin/pip install -q -r ai-service/requirements.txt || fail "Could not install Python AI dependencies"
+ai/.venv/bin/pip install -q -r ai/requirements.txt || fail "Could not install Python AI dependencies"
 
 say "[6/6] Starting services"
 mkdir -p .data
-ai-service/.venv/bin/python -m uvicorn app:app --app-dir ai-service --host 0.0.0.0 --port 8090 > .data/ai-service.log 2>&1 &
-echo $! > .data/ai-service.pid
-(cd server && npm start) > .data/api.log 2>&1 &
+ai/.venv/bin/python -m uvicorn app:app --app-dir ai --host 0.0.0.0 --port 8090 > .data/ai.log 2>&1 &
+echo $! > .data/ai.pid
+(cd backend && npm start) > .data/api.log 2>&1 &
 echo $! > .data/api.pid
-(cd "FixFlow UI Design" && { [ -d node_modules ] || npm install --no-audit --no-fund; } && npm run dev) > .data/frontend.log 2>&1 &
+(cd "frontend" && { [ -d node_modules ] || npm install --no-audit --no-fund; } && npm run dev) > .data/frontend.log 2>&1 &
 echo $! > .data/frontend.pid
 
 sleep 3
