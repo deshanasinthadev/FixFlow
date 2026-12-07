@@ -20,7 +20,7 @@ export const say = (key, language) => translated[key][{ en: 0, si: 1, singlish: 
 
 export function detectLanguage(text) {
   if (/\p{Script=Sinhala}/u.test(text)) return 'si'
-  return /\b(mage|eka|wenne|nah?a|ada|kochcharak|hadalada|tika|thiyenawada)\b/i.test(text) ? 'singlish' : 'en'
+  return /\b(mage|eka|wenne|nah?a|ada|kochcharak|hadalada|tika|thiyenawada|monawada|kiyada|adu)\b/i.test(text) ? 'singlish' : 'en'
 }
 
 export function deviceCategory(text) {
@@ -35,12 +35,14 @@ export function deviceCategory(text) {
 export function intent(text) {
   if (/create a repair|submit repair|repair request|ඉල්ලීම/i.test(text)) return 'intake'
   if (/(?:recommend|suggest|best).*technician/i.test(text)) return 'allocation'
+  if (/(?:technician.*available|available.*technician)/i.test(text)) return 'technician-availability'
   if (/(?:products?|items?).*(?:sold the most|best.sell)|top.sell|best.sell/i.test(text)) return 'sales-rank'
   if (/taking too long|overdue repairs/i.test(text)) return 'overdue-repairs'
-  if (/business|revenue|workload|overdue|completed this week|kochcharak.*complete|ආදායම/i.test(text)) return 'report'
+  if (/business|revenue|workload|expenses?|profit|overdue|completed this week|kochcharak.*complete|ආදායම/i.test(text)) return 'report'
   if (/stock|inventory|spare part|replacement component|තොග/i.test(text)) return 'inventory'
   if (/pending repairs|similar completed repairs/i.test(text)) return 'repairs'
   if (/similar|knowledge|repair guide|troubleshooting guide/i.test(text)) return 'knowledge'
+  if (/how much.*(?:repair|cost)|how long.*(?:repair|take)|estimated (?:cost|duration|time)|repair (?:cost|duration)/i.test(text)) return 'estimate'
   if (/status|track|assigned (?:repair )?jobs|invoice|collect|pay|history|ready|hadalada|තත්ත්වය|බිල්පත/i.test(text)) return 'repairs'
   if (/diagnos|analy[sz]e|estimate|cost to repair|symptom|turning on|charge|wenne|දෝෂ|නැහැ/i.test(text)) return 'diagnose'
   return 'help'
@@ -74,8 +76,12 @@ export function diagnosticTurn(context, message, language, mode) {
     delete next.step
     return { context: next, complete: true }
   }
-  const prompt = next.step === 'followup'
-    ? /power|turn|charg|wenne|ඔන්|චාජ/i.test(next.symptoms) ? 'power' : 'detail'
-    : next.step
-  return { context: next, text: say(prompt, language) }
+  return { context: next, text: diagnosticPrompt(next, language) }
+}
+
+export function diagnosticPrompt(context, language) {
+  const prompt = context.step === 'followup'
+    ? /power|turn|charg|wenne|ඔන්|චාජ/i.test(context.symptoms) ? 'power' : 'detail'
+    : context.step
+  return say(prompt, language)
 }

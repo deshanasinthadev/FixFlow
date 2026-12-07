@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { transaction } from '../config/mysql-connection.mjs'
 import { createRepair, validateIntake } from './repair-intake.mjs'
-import { detectLanguage, deviceCategory, diagnosticTurn, intent, say } from './copilot-language.mjs'
-import { advanceRepair, stages } from './repair-progress.mjs'
+import { detectLanguage, deviceCategory, diagnosticPrompt, diagnosticTurn, intent, say } from './copilot-language.mjs'
+import { advanceRepair } from './repair-progress.mjs'
+import { connectedRepairTransitions } from '../../frontend/connected/src/domain/connected-repair.ts'
 import { rankedTechnicians } from './technician-allocation.mjs'
 import { financialReport } from './finance.mjs'
 
@@ -69,28 +70,49 @@ async function readCopilot(connection, request, language, role, ownership, value
   if (activity === 'sales-rank') {
     if (role !== 'admin') return { text: say('forbidden', language) }
     const [rows] = await connection.query(`SELECT l.name AS source_title,
-      CONCAT(l.sku,' · ',SUM(l.quantity),' units sold') AS excerpt
+      CONCAT(l.sku,' · ',SUM(l.quantity-COALESCE(back.quantity,0)),' units sold') AS excerpt
       FROM operation_sale_lines l JOIN operation_sales s ON s.id=l.sale_id
-      WHERE s.created_at>=DATE_FORMAT(UTC_DATE(),'%Y-%m-01') AND l.is_service=FALSE
-      AND NOT EXISTS (SELECT 1 FROM operation_refunds r WHERE r.sale_id=s.id AND r.restocked=TRUE)
-      GROUP BY l.part_id,l.name,l.sku ORDER BY SUM(l.quantity) DESC,l.name LIMIT 10`)
-    return { text: 'Top-selling products this month (UTC). Fully restocked returns are excluded.', kind: 'sales-rank', rows }
+      LEFT JOIN (
+        SELECT r.sale_id,m.part_id,SUM(m.quantity_delta) AS quantity FROM operation_refunds r
+        JOIN operation_stock_sources src ON src.source_type='refund' AND src.source_id=r.id
+        JOIN inventory_movements m ON m.id=src.movement_id GROUP BY r.sale_id,m.part_id
+      ) back ON back.sale_id=l.sale_id AND back.part_id=l.part_id
+      WHERE s.created_at>=DATE_FORMAT(UTC_DATE(),'%Y-%m-01') AND s.created_at<UTC_DATE()+INTERVAL 1 DAY AND l.is_service=FALSE
+      GROUP BY l.part_id,l.name,l.sku HAVING SUM(l.quantity-COALESCE(back.quantity,0))>0
+      ORDER BY SUM(l.quantity-COALESCE(back.quantity,0)) DESC,l.name LIMIT 10`)
+    return { text: 'Top-selling products this month (UTC), after stock returns.', kind: 'sales-rank', rows }
+  }
+  if (activity === 'technician-availability') {
+    if (role !== 'admin') return { text: say('forbidden', language) }
+    const [rows] = await connection.query(`SELECT a.display_name AS source_title,
+      CONCAT(c.capacity_minutes-SUM(CASE WHEN j.id IS NOT NULL THEN COALESCE(latest.duration_minutes,60) ELSE 0 END),' minutes remaining') AS excerpt
+      FROM accounts a JOIN technician_capacity c ON c.technician_id=a.id
+      LEFT JOIN repair_jobs j ON j.technician_id=a.id AND j.status NOT IN ('completed','ready_for_collection','collected','cancelled')
+      LEFT JOIN repair_assignments latest ON latest.id=(SELECT MAX(r.id) FROM repair_assignments r WHERE r.repair_id=j.id)
+      WHERE a.role='technician' AND a.active=TRUE AND c.available=TRUE
+      GROUP BY a.id,a.display_name,c.capacity_minutes
+      HAVING c.capacity_minutes>SUM(CASE WHEN j.id IS NOT NULL THEN COALESCE(latest.duration_minutes,60) ELSE 0 END)
+      ORDER BY a.display_name`)
+    return { text: 'Available technicians with remaining capacity.', kind: 'technician-availability', rows }
   }
   if (activity === 'repairs' || activity === 'overdue-repairs') {
     const overdue = activity === 'overdue-repairs'
     const reference = request.match(new RegExp(uuid, 'i'))?.[0]
-    const requestedStage = /pending repairs/i.test(request) ? 'received' : /similar completed repairs/i.test(request) ? 'completed' : null
-    const similarCategory = requestedStage === 'completed' ? deviceCategory(request) : null
+    const pending = /pending repairs/i.test(request)
+    const similar = /similar completed repairs/i.test(request)
+    const similarCategory = similar ? deviceCategory(request) : null
     const [rows] = await connection.execute(`SELECT j.id,j.status,d.brand,d.model,
       a.display_name AS technician,deadline.expected_at,(SELECT MAX(e.created_at) FROM repair_events e WHERE e.repair_id=j.id) AS latest_update,
       i.total_minor-COALESCE((SELECT SUM(p.amount_minor) FROM invoice_payments p WHERE p.invoice_id=i.id),0) AS outstanding_minor
       FROM repair_jobs j JOIN repair_devices d ON d.id=j.device_id LEFT JOIN accounts a ON a.id=j.technician_id
       LEFT JOIN repair_invoices i ON i.repair_id=j.id
       LEFT JOIN repair_deadlines deadline ON deadline.repair_id=j.id
-      WHERE ${ownership}${reference ? ' AND j.id=?' : ''}${requestedStage ? ' AND j.status=?' : ''}${similarCategory ? ' AND d.category=?' : ''}
-      ${overdue ? "AND j.status NOT IN ('completed','collected','cancelled') AND deadline.expected_at<UTC_TIMESTAMP(3)" : ''}
-      ORDER BY ${overdue ? 'deadline.expected_at' : 'j.created_at DESC'} LIMIT ${requestedStage === 'received' ? 100 : 10}`,
-    [...values, ...(reference ? [reference] : []), ...(requestedStage ? [requestedStage] : []), ...(similarCategory ? [similarCategory] : [])])
+      WHERE ${ownership}${reference ? ' AND j.id=?' : ''}${similarCategory ? ' AND d.category=?' : ''}
+      ${pending ? "AND j.status IN ('received','waiting_for_approval','waiting_for_parts')" : ''}
+      ${similar ? "AND j.status IN ('completed','ready_for_collection','collected')" : ''}
+      ${overdue ? "AND j.status NOT IN ('completed','ready_for_collection','collected','cancelled') AND deadline.expected_at<UTC_TIMESTAMP(3)" : ''}
+      ORDER BY ${overdue ? 'deadline.expected_at' : 'j.created_at DESC'} LIMIT ${pending ? 100 : 10}`,
+    [...values, ...(reference ? [reference] : []), ...(similarCategory ? [similarCategory] : [])])
     const ids = rows.map((row) => row.id)
     const [events] = ids.length ? await connection.execute(`SELECT repair_id,status,created_at FROM repair_events
       WHERE repair_id IN (${ids.map(() => '?').join(',')}) ORDER BY id DESC LIMIT 100`, ids) : [[]]
@@ -104,7 +126,7 @@ async function readCopilot(connection, request, language, role, ownership, value
   }
   if (activity === 'inventory') {
     if (role === 'customer') return { text: say('forbidden', language) }
-    const low = /low(?:\s+in)?[ -]stock|restock|reorder/i.test(request)
+    const low = /low(?:\s+in)?[ -]stock|restock|reorder|stock adu|adu stock|තොග.*අඩු|අඩු.*තොග/i.test(request)
     const phrase = request.replace(/^(?:find (?:a )?spare part|(?:part|stock|inventory)[: ]*|do we have)\s*/i, '')
       .replace(/\s+in stock[?. ]*$/i, '').trim().slice(0, 100)
     const [rows] = await connection.execute(`SELECT p.sku,p.name,p.quantity,p.reorder_level,p.unit_price_minor
@@ -119,7 +141,7 @@ async function readCopilot(connection, request, language, role, ownership, value
       const [[load]] = await connection.execute(`SELECT COUNT(*) AS active_jobs,COALESCE(SUM(COALESCE(a.duration_minutes,60)),0) AS estimated_minutes
         FROM repair_jobs j LEFT JOIN repair_assignments a
           ON a.id=(SELECT MAX(recent.id) FROM repair_assignments recent WHERE recent.repair_id=j.id)
-        WHERE j.technician_id=? AND j.status NOT IN ('completed','collected','cancelled')`, values)
+        WHERE j.technician_id=? AND j.status NOT IN ('completed','ready_for_collection','collected','cancelled')`, values)
       const jobs = await readCopilot(connection, 'Show assigned repair jobs', language, role, ownership, values)
       return { ...jobs, text: 'Your workload is ' + load.active_jobs + ' active jobs with ' + load.estimated_minutes + ' estimated minutes.' }
     }
@@ -129,14 +151,14 @@ async function readCopilot(connection, request, language, role, ownership, value
     const [[totals]] = await connection.execute(`SELECT
       (SELECT COUNT(*) FROM repair_jobs WHERE created_at>=?) AS received,
       (SELECT COUNT(DISTINCT repair_id) FROM repair_events WHERE status='completed' AND created_at>=?) AS completed,
-      (SELECT COUNT(*) FROM repair_jobs WHERE status NOT IN ('completed','collected','cancelled')) AS pending,
+      (SELECT COUNT(*) FROM repair_jobs WHERE status IN ('received','waiting_for_approval','waiting_for_parts')) AS pending,
       (SELECT COUNT(*) FROM repair_deadlines d JOIN repair_jobs j ON j.id=d.repair_id
-        WHERE j.status NOT IN ('completed','collected','cancelled') AND d.expected_at<UTC_TIMESTAMP(3)) AS overdue,
+        WHERE j.status NOT IN ('completed','ready_for_collection','collected','cancelled') AND d.expected_at<UTC_TIMESTAMP(3)) AS overdue,
       (SELECT COUNT(*) FROM inventory_parts p LEFT JOIN product_details d ON d.part_id=p.id
         WHERE p.quantity<=p.reorder_level AND COALESCE(d.is_service,FALSE)=FALSE AND COALESCE(d.archived,FALSE)=FALSE) AS low_stock`,
     [financial.from, financial.from])
     const [workload] = await connection.query(`SELECT a.display_name,COUNT(j.id) AS active_jobs,COALESCE(c.available,FALSE) AS available
-      FROM accounts a LEFT JOIN repair_jobs j ON j.technician_id=a.id AND j.status NOT IN ('completed','collected','cancelled')
+      FROM accounts a LEFT JOIN repair_jobs j ON j.technician_id=a.id AND j.status NOT IN ('completed','ready_for_collection','collected','cancelled')
       LEFT JOIN technician_capacity c ON c.technician_id=a.id
       WHERE a.active=TRUE AND a.role='technician' GROUP BY a.id,a.display_name,c.available ORDER BY active_jobs DESC LIMIT 15`)
     return { text: say('report', language), kind: 'report', period, workload,
@@ -242,7 +264,7 @@ export async function handleCopilot({ db, user, url, method, readBody, field, er
     const activity = intent(request)
     let next = context
     let reply
-    const statusMatch = request.match(new RegExp(`^update status (${uuid}) (diagnosing|repairing|testing|completed)$`, 'i'))
+    const statusMatch = request.match(new RegExp(`^update status (${uuid}) (diagnosing|repairing|testing|completed|waiting_for_approval|waiting_for_parts|ready_for_collection|collected)$`, 'i'))
     const reviewMatch = request.match(new RegExp(`^add diagnosis (${uuid})\\s*\\|\\s*([^|]+)\\|\\s*([\\s\\S]+)$`, 'i'))
     if (reviewMatch) {
       if (user.role === 'customer') reply = { text: say('forbidden', language) }
@@ -264,13 +286,19 @@ export async function handleCopilot({ db, user, url, method, readBody, field, er
           WHERE j.id=? AND ${ownership}`, [repair, ...values])
         if (!job) throw error(404, 'Repair not found.')
         const status = requestedStatus.toLowerCase()
-        if (stages[stages.indexOf(job.status) + 1] !== status) throw error(409, 'Choose the next repair stage.')
+        if (!connectedRepairTransitions[job.status]?.includes(status)) throw error(409, 'Choose the next repair stage.')
         const action = await prepare('status', { repair, status })
         reply = { text: `Confirm moving repair ${repair} to ${status}.`, kind: 'action', action }
       }
     } else if (activity === 'intake' && user.role !== 'customer') reply = { text: say('forbidden', language) }
-    else if (context.step || activity === 'intake' || activity === 'diagnose') {
-      const turn = diagnosticTurn(context.step ? context : {}, request, language, activity)
+    else if (activity === 'estimate' && context.step) reply = { text: diagnosticPrompt(context, language) }
+    else if (activity === 'estimate' && context.lastDiagnosis) {
+      const { device, prediction } = context.lastDiagnosis
+      const key = prediction.status === 'suggestion' ? 'suggestion' : prediction.status === 'abstained' ? 'abstain' : 'unavailable'
+      reply = { text: say(key, language), kind: 'diagnosis', device, prediction }
+    }
+    else if (context.step || ['intake', 'diagnose', 'estimate'].includes(activity)) {
+      const turn = diagnosticTurn(context.step ? context : {}, request, language, activity === 'estimate' ? 'diagnose' : activity)
       next = turn.context
       if (!turn.complete) reply = { text: turn.text }
       else if (next.mode === 'intake') {
@@ -280,14 +308,17 @@ export async function handleCopilot({ db, user, url, method, readBody, field, er
       } else {
         const prediction = await predictDevice(mlOrigin, next)
         const key = prediction.status === 'suggestion' ? 'suggestion' : prediction.status === 'abstained' ? 'abstain' : 'unavailable'
-        reply = { text: say(key, language), kind: 'diagnosis', device: next, prediction }
+        const { category, brand, model, symptoms } = next
+        const device = { category, brand, model, symptoms }
+        if (prediction.status !== 'unavailable') next = { ...next, lastDiagnosis: { device, prediction } }
+        reply = { text: say(key, language), kind: 'diagnosis', device, prediction }
       }
     } else if (copilotProvider && /^general guidance:\s*\S/i.test(request)) {
       const answer = await copilotProvider(request.slice(request.indexOf(':') + 1).trim(), language)
       reply = answer ? { text: answer, kind: 'provider' } : { text: say('unavailable', language) }
     } else reply = await readCopilot(connection, request, language, user.role, ownership, values)
     await add('user', { text: request })
-    const live = ['repairs', 'inventory', 'report', 'knowledge', 'allocation', 'sales-rank'].includes(reply.kind)
+    const live = ['repairs', 'inventory', 'report', 'knowledge', 'allocation', 'sales-rank', 'technician-availability'].includes(reply.kind)
     await add('assistant', live ? { text: reply.kind === 'allocation' ? 'Ask again to refresh the technician recommendation.' : reply.text } : reply)
     await connection.execute('UPDATE copilot_conversations SET context=?,title=?,updated_at=CURRENT_TIMESTAMP(3) WHERE id=?',
       [JSON.stringify({ ...next, language }), chat.title === 'New conversation' ? Array.from(request).slice(0, 95).join('') : chat.title, id])

@@ -390,7 +390,7 @@ export function WarrantyPage({ branchId, actorId }: {
           </div>
           <p className="muted">
             Changing these terms applies to cover issued from now on. Cover already issued keeps the dates it was sold
-            with, so a customer's cover cannot be shortened from under them.
+            with, so a customer&apos;s cover cannot be shortened from under them.
           </p>
         </div>
 

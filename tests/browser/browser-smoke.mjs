@@ -32,7 +32,7 @@ const chrome = spawn(
 )
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 async function until(check, message) {
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 150; i++) {
     const result = await check()
     if (result) return result
     await sleep(100)
@@ -112,14 +112,13 @@ try {
       value,
     )
   const button = async (label) =>
-    assert(
-      await run(
-        'Array.from(document.querySelectorAll("button")).find(b=>b.textContent.trim()===' +
-          JSON.stringify(label) +
-          ')?.click() ?? Array.from(document.querySelectorAll("button")).some(b=>b.textContent.trim()===' +
-          JSON.stringify(label) +
-          ")",
-      ),
+    until(
+      () => run(`(() => {
+        const match = [...document.querySelectorAll("button")].find(b => !b.disabled && b.textContent.trim() === ${JSON.stringify(label)})
+        if (!match) return false
+        match.click()
+        return true
+      })()`),
       label,
     )
   const login = async (role) => {
@@ -187,7 +186,7 @@ try {
   }
   await send("Page.enable")
   await send("Runtime.enable")
-  if (nextDemo || visibility || process.argv.includes("--audit-operations")) await send("Network.enable")
+  if (nextDemo || visibility || process.argv.some((arg) => ["--demo", "--audit-operations"].includes(arg))) await send("Network.enable")
   const startupAt = performance.now()
   await send("Page.navigate", { url: base.href })
   await has(nextDemo ? "Welcome back" : "Sign in to FixFlow")
@@ -204,6 +203,7 @@ try {
     assert.equal(process.env.FIXFLOW_DEMO_BROWSER_TEST, "isolated", "Use a separate seeded rehearsal database")
     await has("Demo Mode")
     const signIn = async (role, name) => {
+      await has("Sign in to FixFlow")
       await input('input[name="email"]', role + "@fixflow.demo")
       await input('input[name="password"]', "FixFlow@123")
       await button("Sign in")
@@ -230,25 +230,37 @@ try {
       await has("Repair ID " + reference)
     }
     const chat = async (text, response) => {
+      const previous = await run('document.querySelectorAll(".copilot-message.assistant").length')
       await setField(".copilot-input textarea", text, "textarea")
       await button("Send")
-      await has(response)
+      await until(() => run(`(() => {
+        const replies = document.querySelectorAll(".copilot-message.assistant")
+        return replies.length > ${previous} && replies[replies.length - 1].textContent.includes(${JSON.stringify(response)})
+      })()`), text + " → " + response)
     }
     await signIn("customer", "Nethmi Wijesinghe")
     await has("Your repair invoice is available.")
     await selectOption('select[name="deviceId"]', "Inspiron 15 (live intake)")
     await setField('textarea[name="complaint"]', "Laptop not turning on. No charging light with a compatible charger.", "textarea")
+    await setField('select[name="priority"]', "high", "select")
     await button("Submit repair")
     const reference = await until(
       () => run('document.querySelector("main").innerText.match(/Repair ID ([a-f0-9-]{36})/)?.[1]'),
       "new repair reference",
     )
     await has("Your repair request was received.")
+    await has("Priority high")
     await button("Sign out")
 
     await signIn("admin", "Malini Wickremaratne")
     await has("Weekly receipts in the last 90 days")
     await has("Technician workload")
+    await button("Custom")
+    const today = new Date().toISOString().slice(0, 10)
+    await input('input[name="from"]', today)
+    await input('input[name="through"]', today)
+    await button("Apply dates")
+    await has(today + " to " + today + " · UTC")
     const reportPeriod = 'label:has(select option[value="all"]) select'
     await setField(reportPeriod, "all", "select")
     await has("Repairs opened in period")
@@ -275,8 +287,15 @@ try {
     await button("Demo shift handover")
     await has("Synthetic sample conversation.")
     await button("New chat")
-    await chat("Show today's revenue", "Measured business records")
+    await chat("What is today's revenue?", "Measured business records")
+    await chat("Which products sold the most this month?", "Top-selling products this month")
+    await chat("Which repairs are taking too long?", "Overdue repairs visible to your account")
+    await chat("Show all pending repairs.", "Repairs visible to your account")
+    await chat("Which technician is available?", "Available technicians with remaining capacity")
+    await chat("Show today's business summary.", "Measured business records")
     await chat("Which spare parts are low in stock?", "Matching inventory records")
+    await chat("Ada revenue eka kiyada?", "Select karapu period eke business records")
+    await chat("Stock adu products monawada?", "Match wena stock records")
     await chat("Recommend the best technician for a motherboard repair", "Recommended technician for a 75-minute laptop job")
     await button("Close")
     await signOut()
@@ -323,14 +342,38 @@ try {
     await input('input[name="reference"]', "SIM-BROWSER-" + reference)
     await button("Record payment")
     await has("Rs. 4,500")
+    const invoice = await run('[...document.querySelectorAll("main h4")].map(node=>node.textContent).find(text=>text.startsWith("Invoice #"))?.split("#")[1]')
+    assert(invoice, 'Persisted repair invoice number')
+    await button("Move to ready for collection")
+    await has("Dell Inspiron 15 (live intake) · ready for collection")
+    await button("Warranty")
+    await button("Issue warranty")
+    const invoiceOption = `select:has(option[value="${invoice}"])`
+    await until(() => run(`Boolean(document.querySelector(${JSON.stringify(invoiceOption)}))`), "repair invoice available for warranty")
+    await setField(invoiceOption, invoice, "select")
+    await input('input[name="expiry"]', new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10))
+    const terms = "QA coverage for the fitted charging jack " + reference
+    await setField('textarea[name="terms"]', terms, "textarea")
+    await button("Save warranty")
+    await has("Warranty issued.")
+    await has(terms)
+    const warranty = await until(() => run('document.querySelector("main h3")?.textContent?.startsWith("WAR-") && document.querySelector("main h3").textContent'), 'issued warranty detail')
     await signOut()
 
     await signIn("customer", "Nethmi Wijesinghe")
-    await filterRepair(reference, "completed")
+    await filterRepair(reference, "ready for collection")
     await has("Rs. 4,500")
     await has("Your laptop passed testing and is ready for collection.")
     assert(await run('!document.querySelector("input[name=amount_minor]")'))
     await button("Mark as read")
+    await button("Warranty")
+    await until(() => run(`(() => {
+      const row = [...document.querySelectorAll("main button")].find((el) => el.textContent.startsWith(${JSON.stringify(warranty)}))
+      if (!row) return false
+      row.click()
+      return true
+    })()`), "customer can open the issued warranty")
+    await has(terms)
     await button("FixFlow Copilot")
     await button("History")
     await has("Demo history")
@@ -339,15 +382,19 @@ try {
     await button("New chat")
     await chat("මගේ අලුත්වැඩියා තත්ත්වය", "ඔබගේ ගිණුමට පෙනෙන අලුත්වැඩියා.")
     await chat("mage repair eka hadalada", "Oyage account ekata penena repairs.")
+    await chat("What is the status of my repair?", "Oyage account ekata penena repairs.")
     await selectOption(".copilot label select", "English")
     await chat("Show business revenue", "Your account cannot use that capability.")
     await button("New chat")
-    await chat("Diagnose my device", "What type of device is it?")
-    await chat("laptop", "brand and model")
-    await chat("Dell Inspiron 15", "Describe the problem")
-    await chat("Laptop not turning on. No charging light with a compatible charger.", "What happens with a known compatible charger")
+    await chat("My laptop is not turning on. What could be the problem?", "brand and model")
+    await chat("Dell Inspiron 15", "What happens with a known compatible charger")
     await chat("The charging LED stays off.", "Preliminary suggestion.")
     await has("DC input failure")
+    await chat("How much will the repair cost?", "Estimated cost")
+    await chat("How long will the repair take?", "Estimated duration")
+    await button("New chat")
+    await selectOption(".copilot label select", "Auto")
+    await chat("Mage laptop eka on wenne na.", "brand eka saha model eka")
     assert.equal(await run('document.querySelectorAll("[role=alert]").length'), 0)
     assert.deepEqual(errors, [])
     console.log("PASS Demo Mode and all three roles, registered intake, live Python diagnosis, smart allocation, status and checks, stock use, review, support, notifications, invoice, payment, filters, dashboard and CSV, English/Sinhala/Singlish Copilot and customer access boundaries.")

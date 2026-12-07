@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { Icon } from '../../components/Icon'
 import { useDb, useQuery } from '../../db/store'
 import { formatLKR } from '../../lib/format'
+import { proportionalRefund } from '../../domain/sale-refund'
 import type { Sale } from '../../domain/types'
 
 const METHOD_LABEL: Record<string, string> = {
@@ -17,7 +18,9 @@ const METHOD_LABEL: Record<string, string> = {
  * A refund writes a new record against the original sale; it never edits or
  * deletes the sale itself (§28.18), so the day's takings stay reconstructable.
  */
-export function SalesPage({ branchId, actorId, canRefund }: { branchId: string; actorId: string; canRefund: boolean }) {
+export function SalesPage({ branchId, actorId, canRefund, itemReturns = false }: {
+  branchId: string; actorId: string; canRefund: boolean; itemReturns?: boolean
+}) {
   const { db, bump } = useDb()
   const { data, loading, error: loadError } = useQuery(
     async (d) => ({
@@ -32,13 +35,16 @@ export function SalesPage({ branchId, actorId, canRefund }: { branchId: string; 
   const [amount, setAmount] = useState('')
   const [reason, setReason] = useState('')
   const [restoreStock, setRestoreStock] = useState(false)
+  const [chooseItems, setChooseItems] = useState(false)
+  const [quantities, setQuantities] = useState<Record<string, number>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
   const refundRequest = useRef<{ signature: string; key: string } | undefined>(undefined)
 
   const sales = data?.sales ?? []
-  const visibleSales = sales.filter((sale) => [sale.receiptNumber, sale.customerName, sale.paymentMethod].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+  const visibleSales = sales.filter((sale) => [sale.receiptNumber, sale.invoiceNumber, sale.customerName, sale.paymentMethod]
+    .join(' ').toLowerCase().includes(query.trim().toLowerCase()))
   const refundsBySale = useMemo(() => {
     const map = new Map<string, number>()
     for (const refund of data?.refunds ?? []) {
@@ -50,6 +56,17 @@ export function SalesPage({ branchId, actorId, canRefund }: { branchId: string; 
   const selected = sales.find((sale) => sale.id === selectedId) ?? null
   const refundedSoFar = selected ? refundsBySale.get(selected.id) ?? 0 : 0
   const refundable = selected ? Math.max(0, selected.amountPaid - refundedSoFar) : 0
+  const returnItems = chooseItems ? Object.entries(quantities).filter(([, quantity]) => quantity > 0)
+    .map(([productId, quantity]) => ({ productId, quantity })) : undefined
+  let refundCredit = 0
+  let offset = 0
+  if (chooseItems && selected) {
+    for (const line of selected.items) {
+      refundCredit += proportionalRefund(selected.subtotal, selected.total,
+        offset + (line.returnedQuantity ?? 0) * line.unitPrice, (quantities[line.productId] ?? 0) * line.unitPrice)
+      offset += line.lineTotal
+    }
+  }
 
   const select = (sale: Sale) => {
     setSelectedId(sale.id)
@@ -57,6 +74,8 @@ export function SalesPage({ branchId, actorId, canRefund }: { branchId: string; 
     setAmount('')
     setReason('')
     setRestoreStock(false)
+    setChooseItems(false)
+    setQuantities({})
     setError('')
   }
 
@@ -66,10 +85,11 @@ export function SalesPage({ branchId, actorId, canRefund }: { branchId: string; 
     setError('')
     try {
       const payload = {
-        amount: amount === '' ? undefined : Math.round((Number(amount) || 0) * 100),
+        amount: chooseItems || amount === '' ? undefined : Math.round((Number(amount) || 0) * 100),
         reason,
         approvedBy: actorId,
-        restoreStock,
+        restoreStock: !chooseItems && restoreStock,
+        returnItems,
       }
       const signature = JSON.stringify([selected.id,payload])
       if (refundRequest.current?.signature !== signature) refundRequest.current = { signature, key: crypto.randomUUID() }
@@ -78,6 +98,8 @@ export function SalesPage({ branchId, actorId, canRefund }: { branchId: string; 
       setRefunding(false)
       setAmount('')
       setReason('')
+      setQuantities({})
+      setChooseItems(false)
       bump()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not record the refund.')
@@ -121,7 +143,7 @@ export function SalesPage({ branchId, actorId, canRefund }: { branchId: string; 
         <p className="muted">Nothing selected.</p>
       </> : <>
         <div className="card-head">
-          <div><h2>{selected.receiptNumber}</h2><p>{new Date(selected.createdAt).toLocaleString()}</p></div>
+          <div><h2>{selected.receiptNumber}</h2><p>{selected.invoiceNumber && selected.invoiceNumber + ' · '}{new Date(selected.createdAt).toLocaleString()}</p></div>
           <button className="btn secondary" onClick={() => window.print()}><Icon name="receipt" size={16}/><span>Print</span></button>
         </div>
 
@@ -153,19 +175,37 @@ export function SalesPage({ branchId, actorId, canRefund }: { branchId: string; 
 
         {canRefund && <div className="form-actions">
           {refunding ? <>
-            <label>Refund amount (Rs.)
+            {itemReturns && <label className="checkbox-row"><input type="checkbox" checked={chooseItems}
+              onChange={(event) => { setChooseItems(event.target.checked); setQuantities({}); setRestoreStock(false) }}/>
+              <span>Return selected goods to stock</span>
+            </label>}
+            {chooseItems && <div className="form-grid">
+              {selected.items.filter((item) => !item.isService && item.quantity > (item.returnedQuantity ?? 0)).map((item) =>
+                <label key={item.productId}>{item.productName}
+                  <input type="number" min="0" max={item.quantity - (item.returnedQuantity ?? 0)} step="1"
+                    value={quantities[item.productId] ?? 0} onChange={(event) => {
+                      const quantity = Number(event.target.value)
+                      if (Number.isInteger(quantity) && quantity >= 0 && quantity <= item.quantity - (item.returnedQuantity ?? 0)) {
+                        setQuantities((current) => ({ ...current, [item.productId]: quantity }))
+                      }
+                    }} />
+                </label>)}
+              <p>Calculated refund <strong>{formatLKR(refundCredit)}</strong></p>
+            </div>}
+            {!chooseItems && <label>Refund amount (Rs.)
               <div className="input"><input type="number" min="0" step="0.01" value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 placeholder={(refundable / 100).toFixed(2)}/></div>
-            </label>
+            </label>}
             <label>Reason<div className="input"><input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Faulty, wrong item, customer changed mind…"/></div></label>
-            <label className="checkbox-row">
+            {!chooseItems && <label className="checkbox-row">
               <input type="checkbox" checked={restoreStock} onChange={(e) => setRestoreStock(e.target.checked)}/>
               <span>Return all goods from this sale to stock once</span>
-            </label>
+            </label>}
             {error && <p className="danger-text" role="alert">{error}</p>}
             <div className="form-actions">
-              <button className="btn primary" onClick={submitRefund} disabled={busy || !reason.trim()}>
+              <button className="btn primary" onClick={submitRefund}
+                disabled={busy || !reason.trim() || (chooseItems && (refundCredit <= 0 || refundCredit > refundable))}>
                 <Icon name="transfer" size={16}/><span>{busy ? 'Recording…' : 'Record refund'}</span>
               </button>
               <button className="btn secondary" onClick={() => { setRefunding(false); setError('') }}>Cancel</button>

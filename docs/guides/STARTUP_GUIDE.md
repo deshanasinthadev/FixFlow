@@ -2,21 +2,20 @@
 
 Run these commands from the repository root in PowerShell. This project was verified with Node 24.19, MySQL 8.0.45, Python 3.13, and Chrome. Start the local MySQL instance before starting either MySQL workspace.
 
-## Start both populated demos on Windows
+## Start the connected demo on Windows
 
-With the dependencies installed, prepared MySQL schemas running, and the two sample environment files configured, run the Windows launcher from the repository root.
+With the dependencies installed, MySQL running, and `server/.env.demo` configured, run the Windows launcher from the repository root.
 
 ~~~powershell
-./START_DEMO.bat
+.\START_FIXFLOW.bat --demo
 ~~~
 
-Keep its window open. It checks the configured MySQL databases, starts Python, runs both additive seeders, and starts both React applications. Open the URLs printed by that window. With the standard local settings, use [the connected demo](http://127.0.0.1:4179/) or [the Next.js demo](http://127.0.0.1:3001/). Port 3001 avoids another development process using port 3000 on this workstation. Press Ctrl+C in the launch window to stop the demo application processes. MySQL uses its existing data directory.
+Keep the window open and use [the connected demo](http://127.0.0.1:4179/). The launcher checks MySQL, starts Python, verifies or applies demo fixtures, and starts Node and Vite. Run it without `--demo` to check existing fixtures and start without adding demo records. A second invocation recognizes the matching running stack. For an occupied port, the launcher reports the conflict and exits. Press Ctrl+C in the original window to stop FixFlow. The older `START_DEMO.bat` command opens the same connected demo with seeding enabled.
 
 ## 1. Install dependencies
 
 ~~~powershell
 npm.cmd --prefix server ci
-npm.cmd --prefix frontend ci
 Push-Location 'frontend/connected'
 corepack.cmd pnpm@10.34.3 install --frozen-lockfile
 Pop-Location
@@ -53,9 +52,9 @@ Open [the connected workspace](http://127.0.0.1:4179/). The frontend origin in t
 
 To use a built connected app, set `VITE_FIXFLOW_API` before running `npm.cmd --prefix 'frontend/connected' run build`, then preview on the origin configured by Node.
 
-### Optional expense receipts
+### Optional cloud attachments
 
-Set `FIXFLOW_STORAGE_BUCKET` in the connected API environment to a private Google Cloud Storage bucket. Give the API's Google identity permission to create, read and remove objects in that bucket, and supply its Application Default Credentials. Restart Node and reload the Expenses page. Choose a PDF, PNG or JPEG up to 2 MB for an expense. The same row provides the authenticated download. [Google Cloud authentication documentation](https://docs.cloud.google.com/storage/docs/authentication)
+Set `FIXFLOW_STORAGE_BUCKET` in the connected API environment to a private Google Cloud Storage bucket and supply Application Default Credentials for an identity authorized to create, read and remove objects. Restart Node. Expenses accept PDF, PNG and JPEG receipts. Repair details accept PNG and JPEG device photos. Each file has a 2 MB limit and an authenticated download. [Google Cloud authentication documentation](https://docs.cloud.google.com/storage/docs/authentication)
 
 ## 3. Start the Next.js demo
 
@@ -65,7 +64,7 @@ The Next demo expects the local `fixflow_demo_next` schema, `fixflow_next_demo` 
 ./scripts/startup/start-fixflow.ps1 NextDemo
 ~~~
 
-The standalone npm command uses port 3000. From the Windows launcher, open [the Next.js demo on port 3001](http://127.0.0.1:3001/). For the production build and local server, run `npm.cmd --prefix frontend run build` and `npm.cmd --prefix frontend run start` on a free port. The production build needs the Next database settings and readable public key.
+Run `npm.cmd --prefix frontend ci` to install the separate Next workspace dependencies. The standalone command uses [port 3000](http://127.0.0.1:3000/). For a production build, run `npm.cmd --prefix frontend run build` and `npm.cmd --prefix frontend run start`. The build needs the Next database settings and readable public key.
 
 ## 4. Start the offline prototype
 

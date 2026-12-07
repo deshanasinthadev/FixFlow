@@ -15,9 +15,9 @@ export async function runOperationsAudit({ run, send, has, until, button, input,
     })()`), label)
     await until(() => run(`document.querySelector('main h1')?.textContent === ${JSON.stringify(label)}`), label)
   }
-  const login = async (role) => {
+  const login = async (role, account = role) => {
     await has('Demo Mode')
-    await input('input[name=email]', role + '@fixflow.demo')
+    await input('input[name=email]', account + '@fixflow.demo')
     await input('input[name=password]', 'FixFlow@123')
     await button('Sign in')
     await until(() => run('!!document.querySelector(".sidebar nav")'), role)
@@ -50,7 +50,7 @@ export async function runOperationsAudit({ run, send, has, until, button, input,
     return { status: reply.status, value: await reply.json() };
   })()`)
 
-  await login('admin')
+  await login('admin', 'admin-02')
   await has('Revenue Analytics')
   for (const range of ['Today','This Week','This Month','This Year']) {
     await button(range)
@@ -134,6 +134,19 @@ export async function runOperationsAudit({ run, send, has, until, button, input,
   assert(await run('Array.from(document.querySelectorAll("main .table-card tbody tr")).some(row=>row.innerText.includes("Sold"))'))
   record('Stock Adjustments', 'Filter persisted sale movement by product and type')
 
+  await navigate('Sales')
+  await has(receipt)
+  await field('Search sales', sale.invoiceNumber)
+  await run(`[...document.querySelectorAll("main tbody tr")].find(row=>row.textContent.includes(${JSON.stringify(receipt)})).click()`)
+  await button('Refund up to Rs. 1,250')
+  await run('document.querySelector("main .checkbox-row input").click()')
+  await field(product.name, '1')
+  await field('Reason', 'Synthetic selected item return')
+  await button('Record refund')
+  await until(async () => (await api('/api/sales/' + sale.id)).value.refunded === 125000, 'refunded sale')
+  assert.equal((await api('/api/catalog/' + product.id)).value.stockOnHand, 3)
+  record('Sales returns', 'Find original invoice, select returned stock and verify the ledger in MySQL')
+
   await navigate('Cash Register')
   await has('Register closed')
   await field('Opening float (Rs.)','1000.00')
@@ -163,13 +176,13 @@ export async function runOperationsAudit({ run, send, has, until, button, input,
 
   await navigate('Purchases')
   await has('Purchase orders')
-  const order = (await api('/api/purchases')).value.find((row) => row.status === 'partially_received')
+  const order = (await api('/api/purchases')).value.find((row) => row.status === 'partially_received' && row.due > 0)
   assert(order)
   await has(order.poNumber)
   await field('Search purchases', order.poNumber)
   await button(order.poNumber)
   await has(order.poNumber + ' details')
-  assert(await run('document.querySelector("input[name=reference]") !== null'))
+  await until(() => run('document.querySelector("input[name=reference]") !== null'), 'supplier payment form for a balance due')
   await button('Close order')
   await button('Suppliers')
   await has('Add a supplier')

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { formatLKR } from '../lib/format'
 import { downloadText } from '../lib/download'
 import { toCsv } from '../csv/pipeline'
+import { finishedRepairStatuses, type ConnectedRepairStatus } from '../domain/connected-repair'
 
 type Part = { id: string; sku: string; name: string; quantity: number; reorder_level: number; unit_price_minor: number }
 type Usage = { id: number; name: string; quantity: number; unit_price_minor: number }
@@ -22,7 +23,7 @@ type Reports = {
 type Api = <T>(path: string, payload?: object, signal?: AbortSignal) => Promise<T>
 
 export default function ConnectedCommerce({ api, role, repair, openLowStock }: {
-  api: Api; role: string; repair?: { id: string; status: string }; openLowStock?: () => void
+  api: Api; role: string; repair?: { id: string; status: ConnectedRepairStatus }; openLowStock?: () => void
 }) {
   const [parts, setParts] = useState<Part[]>([])
   const [usage, setUsage] = useState<Usage[]>([])
@@ -88,7 +89,7 @@ export default function ConnectedCommerce({ api, role, repair, openLowStock }: {
       <label>Quantity<input name="quantity" type="number" min="1" required /></label>
       <button className="btn secondary" disabled={busy}>Record part usage</button>
     </form>}
-    {role === 'admin' && ['completed','collected'].includes(repair.status) && invoice === null && <form className="form-grid" onSubmit={form(`${path}/invoice`, 'Invoice issued.')}>
+    {role === 'admin' && finishedRepairStatuses.some((status) => status === repair.status) && invoice === null && <form className="form-grid" onSubmit={form(`${path}/invoice`, 'Invoice issued.')}>
       <label>Labour (LKR cents)<input name="labour_minor" type="number" min="0" required /></label>
       <label>Discount (LKR cents)<input name="discount_minor" type="number" min="0" defaultValue={0} required /></label>
       <button className="btn primary" disabled={busy}>Issue invoice</button>

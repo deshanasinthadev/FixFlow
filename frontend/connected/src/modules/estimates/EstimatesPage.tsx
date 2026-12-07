@@ -342,7 +342,7 @@ export function EstimatesPage({ branchId, actorId, canDecide, canSend, customerS
 
               {selected.status === 'sent' && !canDecide && (
                 <p className="muted">
-                  Only a manager or admin can record the customer's decision.
+                  Only a manager or admin can record the customer&apos;s decision.
                 </p>
               )}
 

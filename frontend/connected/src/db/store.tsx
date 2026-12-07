@@ -61,17 +61,15 @@ export function useQuery<T>(load: (db: Db) => Promise<T>, deps: unknown[] = []) 
     // If the database never opens (IndexedDB blocked in a sandboxed iframe,
     // private browsing, quota exceeded) the query would otherwise spin on
     // "Loading…" forever with no explanation. Fail loudly instead.
-    if (storeError) {
-      setError(storeError)
-      setLoading(false)
-      return
-    }
-    if (!ready) return
+    if (storeError || !ready) return
     let cancelled = false
-    setLoading(true)
-    load(database)
+    Promise.resolve().then(() => {
+      if (cancelled) return
+      setLoading(true)
+      return load(database)
+    })
       .then((result) => {
-        if (!cancelled) {
+        if (!cancelled && result !== undefined) {
           setData(result)
           setError(null)
         }
@@ -88,5 +86,5 @@ export function useQuery<T>(load: (db: Db) => Promise<T>, deps: unknown[] = []) 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, storeError, version, ...deps])
 
-  return { data, loading, error }
+  return { data, loading: !storeError && loading, error: storeError ?? error }
 }

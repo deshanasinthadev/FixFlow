@@ -7,7 +7,7 @@ export async function rankedTechnicians(connection, { repairId = null, category,
   const [work] = await connection.execute(`SELECT j.technician_id,SUM(COALESCE(a.duration_minutes,60)) AS minutes
     FROM repair_jobs j LEFT JOIN repair_assignments a
       ON a.id=(SELECT MAX(recent.id) FROM repair_assignments recent WHERE recent.repair_id=j.id)
-    WHERE j.status NOT IN ('completed','collected','cancelled') AND (? IS NULL OR j.id<>?) AND j.technician_id IS NOT NULL
+    WHERE j.status NOT IN ('completed','ready_for_collection','collected','cancelled') AND (? IS NULL OR j.id<>?) AND j.technician_id IS NOT NULL
     GROUP BY j.technician_id`, [repairId, repairId])
   const loads = new Map(work.map((row) => [row.technician_id, Number(row.minutes)]))
   const names = new Map(profiles.map((profile) => [profile.technician_id, profile.display_name]))

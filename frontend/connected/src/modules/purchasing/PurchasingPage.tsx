@@ -276,7 +276,7 @@ export function PurchasingPage({ branchId, actorId, api }: {
           </div>
           <p className="muted">
             Raising an order does not put anything on the shelf. Stock moves when you record a delivery, by exactly the
-            quantity that arrived. Unit cost defaults to the part's recorded cost.
+            quantity that arrived. Unit cost defaults to the part&apos;s recorded cost.
           </p>
         </div>
 

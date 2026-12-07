@@ -71,12 +71,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  useEffect(() => { refresh(); }, [refresh]);
-
   useEffect(() => {
-    const saved = typeof window !== "undefined" ? localStorage.getItem("fixflow-user") : null;
-    if (saved) { try { setUser(JSON.parse(saved)); } catch {} }
-  }, []);
+    const start = window.setTimeout(() => {
+      try {
+        const saved = localStorage.getItem("fixflow-user");
+        if (saved) setUser(JSON.parse(saved));
+      } catch { /* The demo can run without browser storage. */ }
+      void refresh();
+    }, 0);
+    return () => window.clearTimeout(start);
+  }, [refresh]);
 
   const login = (role: Role) => {
     const account = data.users?.find((member) => member.role === role && member.active);

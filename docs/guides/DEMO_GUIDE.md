@@ -1,6 +1,6 @@
 # FixFlow university demonstration
 
-With the configured MySQL instance running, run `.\START_DEMO.bat` from the repository root. Open [the connected demo](http://127.0.0.1:4179/) and look for **Demo Mode** on the sign-in screen. This workspace uses the isolated `fixflow_demo` MySQL database. Its people, repairs, messages and payments are synthetic. [Startup guide](./STARTUP_GUIDE.md)
+With the configured MySQL instance running, run `.\START_FIXFLOW.bat --demo` from the repository root. Open [the connected demo](http://127.0.0.1:4179/) and look for **Demo Mode** on the sign-in screen. The `fixflow_demo` database contains synthetic people, repairs, messages and payments. [Startup guide](./STARTUP_GUIDE.md)
 
 | Role | Email | Password |
 | --- | --- | --- |
@@ -49,15 +49,17 @@ Invoke-RestMethod http://127.0.0.1:4191/health
 npm.cmd --prefix server run demo:check
 ```
 
-The API health response includes `demoMode: True`. The Python response includes the model version and LKR currency. The connected reports use UTC for date filters. To refresh the opening historical dates and put payments in the presentation day’s **Today** view, use the reset command before opening the API.
+The API health response includes `demoMode: True` and the database name. The Python response includes the model version and LKR currency. The connected reports use UTC for date filters. Starting with `--demo` adds missing synthetic daily activity.
 
-## Seed, reset and set up another machine
+## Seed and set up another machine
 
 With Node.js 24, Python 3.10+ and a loopback MySQL 8 instance available, install the project dependencies and configure the dedicated schema. Skip configuration steps when using this workstation’s prepared database.
 
 ```powershell
 npm.cmd --prefix server ci
-npm.cmd --prefix 'frontend/connected' ci
+Push-Location 'frontend/connected'
+corepack.cmd pnpm@10.34.3 install --frozen-lockfile
+Pop-Location
 Copy-Item server/.env.demo.example server/.env.demo
 ```
 
@@ -76,11 +78,7 @@ npm.cmd --prefix server run demo:seed
 npm.cmd --prefix server run demo:check
 ```
 
-The first seed claims an empty dedicated schema. Repeating the seed preserves every row in the existing demo. To replace synthetic records and any edits made during a rehearsal, stop the API and ML processes and run the following explicit reset. Restart both processes afterward.
-
-```powershell
-npm.cmd --prefix server run demo:reset -- --confirm=fixflow_demo
-```
+The first seed claims an empty dedicated schema. Repeating it keeps the existing synthetic fixtures and records new fixture batches once. Use a separately configured demo schema for rehearsals that change records.
 
 ## Sample repair references
 
@@ -94,6 +92,9 @@ Paste a full reference into **Search repairs** or ask Copilot to track it. The c
 | Acer Aspire A315 | Completed with a partial payment | `dec0f100-0005-4000-8000-000000000021` |
 | Samsung Galaxy A54 | Diagnosing, with saved ML results and a support thread | `dec0f100-0005-4000-8000-000000000037` |
 | Lenovo IdeaPad 3 | Testing, with a fitted SSD and quality check | `dec0f100-0005-4000-8000-000000000039` |
+| Laptop | Awaiting quotation approval | `dec0f100-0005-4000-8000-000000000101` |
+| Laptop | Awaiting a replacement part | `dec0f100-0005-4000-8000-000000000102` |
+| Laptop | Passed checks and ready for collection | `dec0f100-0005-4000-8000-000000000103` |
 
 On **Invoices**, search for the Dell reference or open the repair and scroll to **Parts and billing**. The first Dell repair has a paid invoice. The other completed Dell example has an unpaid invoice. Counter example **INV-00000001** is linked to **POS-00000001** and has a recorded simulated payment.
 

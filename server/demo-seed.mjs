@@ -5,7 +5,7 @@ import { columns, prepareDemo, writeDemo } from '../database/demo-data/demo-fixt
 import { verifyPassword } from './authentication/jwt-and-passwords.mjs'
 import { operationTables } from './services/operations-store.mjs'
 import { writeDemoOperations } from '../database/demo-data/demo-operations.mjs'
-import { prepareExpansion, seedMissingDailyActivity, writeExpansion } from '../database/demo-data/demo-expansion.mjs'
+import { prepareExpansion, seedMissingDailyActivity, writeCatalogExamples, writeExpansion, writeWorkflowExamples } from '../database/demo-data/demo-expansion.mjs'
 
 const env = process.env
 const [command, confirmation, ...extra] = process.argv.slice(2)
@@ -20,8 +20,12 @@ const coreTables = Object.keys(columns)
 const tables = [...coreTables, ...operationTables]
 const markerTable = 'fixflow_demo_state'
 const receiptTable = 'operation_expense_receipts'
+const photoTable = 'repair_photos'
+const revocationTable = 'auth_revocations'
 const batchTable = 'fixflow_demo_batches'
 const expansion = 'coverage-v1'
+const workflows = 'repair-workflows-v1'
+const catalogExamples = 'catalog-import-v1'
 const db = connect(env)
 const connection = await db.getConnection()
 const lock = 'fixflow-demo:' + env.MYSQL_DATABASE
@@ -31,16 +35,17 @@ async function count(table) {
   return Number(row.records)
 }
 
-async function hasExpansion() {
+async function hasBatch(name) {
   const [available] = await connection.execute('SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?', [batchTable])
   if (!available.length) return false
-  const [rows] = await connection.execute('SELECT 1 FROM ' + batchTable + ' WHERE name=?', [expansion])
+  const [rows] = await connection.execute('SELECT 1 FROM ' + batchTable + ' WHERE name=?', [name])
   return rows.length > 0
 }
 
 async function check() {
   await requireSeededDemo(connection)
-  const expanded = await hasExpansion()
+  const expanded = await hasBatch(expansion)
+  const workflowExamples = await hasBatch(workflows)
   const counts = Object.fromEntries(await Promise.all(tables.map(async (table) => [table, await count(table)])))
   const [[roles], [stages], [money], [stock], [history], [integrity]] = await Promise.all([
     connection.query('SELECT role, COUNT(*) AS records FROM accounts GROUP BY role'),
@@ -64,7 +69,7 @@ async function check() {
         OR i.total_minor<COALESCE((SELECT SUM(amount_minor) FROM invoice_payments WHERE invoice_id=i.id),0)) AS billing_errors,
       (SELECT COUNT(*) FROM repair_jobs j WHERE j.status<>COALESCE(
         (SELECT e.status FROM repair_events e WHERE e.repair_id=j.id ORDER BY e.id DESC LIMIT 1),'')
-        OR (j.status IN ('completed','collected') AND COALESCE(
+        OR (j.status IN ('completed','ready_for_collection','collected') AND COALESCE(
           (SELECT passed FROM repair_checks c WHERE c.repair_id=j.id ORDER BY c.id DESC LIMIT 1),FALSE)=FALSE)) AS workflow_errors,
       (SELECT COUNT(*) FROM operation_sales s LEFT JOIN operation_sale_invoices i ON i.sale_id=s.id
         LEFT JOIN operation_sale_payments p ON p.invoice_id=i.id
@@ -84,7 +89,7 @@ async function check() {
     Boolean(active) && demoEmail.test(email) && await verifyPassword(demoPassword, password_hash)))
   assert.equal(authenticated.filter(Boolean).length, expanded ? 62 : 40, 'Seeded role credentials failed verification.')
   const [[marker]] = await connection.query('SELECT seeded_at,business_seeded_at,model_version FROM fixflow_demo_state WHERE id=1')
-  console.log(JSON.stringify({ database: env.MYSQL_DATABASE, ...marker, expanded, counts, roles, stages,
+  console.log(JSON.stringify({ database: env.MYSQL_DATABASE, ...marker, expanded, workflowExamples, counts, roles, stages,
     billing: money[0], inventory: stock[0], history: history[0], integrity: integrity[0],
     credential_hashes_verified: authenticated.length }, null, 2))
 }
@@ -98,7 +103,7 @@ try {
     if (!acquired) throw new Error('Stop the connected demo API and any other demo seed process before writing fixtures.')
     const [schema] = await connection.query('SHOW FULL TABLES')
     const existing = schema.map((entry) => Object.values(entry))
-    if (existing.some(([name, type]) => type !== 'BASE TABLE' || ![...tables, markerTable, receiptTable, batchTable].includes(name))) {
+    if (existing.some(([name, type]) => type !== 'BASE TABLE' || ![...tables, markerTable, receiptTable, photoTable, revocationTable, batchTable].includes(name))) {
       throw new Error('The demo schema contains unrelated objects. Use a new empty dedicated schema.')
     }
     const marked = existing.some(([name]) => name === markerTable)
@@ -117,8 +122,8 @@ try {
     const [[state]] = await connection.query('SELECT * FROM ' + markerTable + ' WHERE id=1')
     if (state?.marker !== demoMarker || (reset && !state.seeded_at)) throw new Error('Demo ownership could not be verified.')
     await migrate(connection)
-    if (reset && await count(receiptTable)) throw new Error('This demo has stored receipts. Existing files and records were preserved.')
-    if (reset && await hasExpansion()) throw new Error('This demo has permanent fixtures. Create a separate empty demo schema for a new rehearsal.')
+    if (reset && (await count(receiptTable) || await count(photoTable))) throw new Error('This demo has stored files. Existing files and records were preserved.')
+    if (reset && await hasBatch(expansion)) throw new Error('This demo has permanent fixtures. Create a separate empty demo schema for a new rehearsal.')
     if (!Object.hasOwn(state, 'business_seeded_at')) await connection.query('ALTER TABLE fixflow_demo_state ADD COLUMN business_seeded_at DATETIME(3)')
     if (!reset && state.seeded_at && state.business_seeded_at) {
       console.log('The demo schema is already seeded. Existing records were preserved.')
@@ -152,12 +157,22 @@ try {
       await connection.query('CREATE TABLE IF NOT EXISTS ' + batchTable +
         ' (name VARCHAR(80) PRIMARY KEY, seeded_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)) ENGINE=InnoDB')
       const now = new Date()
-      const plan = await hasExpansion() ? null : await prepareExpansion(now, env.ML_ORIGIN)
+      const plan = await hasBatch(expansion) ? null : await prepareExpansion(now, env.ML_ORIGIN)
+      const needsWorkflows = !await hasBatch(workflows)
+      const needsCatalog = !await hasBatch(catalogExamples)
       await connection.beginTransaction()
       try {
         if (plan) {
           await writeExpansion(connection, plan)
           await connection.execute('INSERT INTO ' + batchTable + ' (name) VALUES (?)', [expansion])
+        }
+        if (needsWorkflows) {
+          await writeWorkflowExamples(connection)
+          await connection.execute('INSERT INTO ' + batchTable + ' (name) VALUES (?)', [workflows])
+        }
+        if (needsCatalog) {
+          await writeCatalogExamples(connection)
+          await connection.execute('INSERT INTO ' + batchTable + ' (name) VALUES (?)', [catalogExamples])
         }
         await seedMissingDailyActivity(connection, now)
         await connection.commit()

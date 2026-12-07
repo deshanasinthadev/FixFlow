@@ -175,7 +175,7 @@ export function CustomersPage({ branchId, actorId }: {
           </table>
         </div>
         <p className="muted">
-          Lifetime value is added up from this customer's sales and invoices each time it is read, never stored on the
+          Lifetime value is added up from this customer&apos;s sales and invoices each time it is read, never stored on the
           record, so it cannot disagree with the transactions it comes from.
         </p>
       </div>

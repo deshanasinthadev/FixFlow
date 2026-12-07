@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { computeDocument } from '../../frontend/connected/src/domain/calculations.ts'
 import { transaction } from '../config/mysql-connection.mjs'
 import { moveStock, wholeNumber } from './operations-store.mjs'
+import { finishedRepairStatuses } from '../../frontend/connected/src/domain/connected-repair.ts'
 
 export { wholeNumber } from './operations-store.mjs'
 
@@ -9,7 +10,7 @@ export async function issueRepairInvoice(connection, { repairId, actor, labour, 
   const [[job]] = await connection.execute(`SELECT j.status,d.customer_id FROM repair_jobs j
     JOIN repair_devices d ON d.id=j.device_id WHERE j.id=? FOR UPDATE`, [repairId])
   if (!job) throw error(404, 'Repair not found.')
-  if (!['completed','collected'].includes(job.status)) throw error(409, 'Complete the repair before invoicing.')
+  if (!finishedRepairStatuses.includes(job.status)) throw error(409, 'Complete the repair before invoicing.')
   const [[usage]] = await connection.execute(`SELECT COALESCE(SUM(-quantity_delta * unit_price_minor),0) AS total
     FROM inventory_movements WHERE repair_id=?`, [repairId])
   const parts = wholeNumber(usage.total, 0, 1_000_000_000, error)
@@ -141,16 +142,16 @@ export async function commerce({ db, user, path, search, method, readBody, field
       db.query(`SELECT COALESCE(SUM(amount_minor),0) AS collected_minor FROM invoice_payments WHERE created_at >= ${start}`),
       db.query(`SELECT COUNT(*) AS low_stock FROM inventory_parts p LEFT JOIN product_details d ON d.part_id=p.id
         WHERE p.quantity<=p.reorder_level AND COALESCE(d.is_service,FALSE)=FALSE AND COALESCE(d.archived,FALSE)=FALSE`),
-      db.query(`SELECT a.id,a.display_name,COUNT(CASE WHEN j.status NOT IN ('completed','collected','cancelled') THEN 1 END) AS active_jobs,
-        COUNT(CASE WHEN j.status IN ('completed','collected') THEN 1 END) AS completed_jobs FROM accounts a
+      db.query(`SELECT a.id,a.display_name,COUNT(CASE WHEN j.status NOT IN ('completed','ready_for_collection','collected','cancelled') THEN 1 END) AS active_jobs,
+        COUNT(CASE WHEN j.status IN ('completed','ready_for_collection','collected') THEN 1 END) AS completed_jobs FROM accounts a
         LEFT JOIN repair_jobs j ON j.technician_id=a.id
         WHERE a.role='technician' AND a.active=TRUE GROUP BY a.id,a.display_name ORDER BY a.display_name`),
       db.query(`SELECT
         (SELECT COUNT(*) FROM accounts WHERE role='customer') AS customers,
         (SELECT COUNT(*) FROM repair_jobs) AS jobs,
-        (SELECT COUNT(*) FROM repair_jobs WHERE status='received') AS pending,
+        (SELECT COUNT(*) FROM repair_jobs WHERE status IN ('received','waiting_for_approval','waiting_for_parts')) AS pending,
         (SELECT COUNT(*) FROM repair_jobs WHERE status IN ('diagnosing','repairing','testing')) AS active,
-        (SELECT COUNT(*) FROM repair_jobs WHERE status IN ('completed','collected')) AS completed,
+        (SELECT COUNT(*) FROM repair_jobs WHERE status IN ('completed','ready_for_collection','collected')) AS completed,
         (SELECT COUNT(*) FROM inventory_parts p LEFT JOIN product_details d ON d.part_id=p.id
           WHERE COALESCE(d.archived,FALSE)=FALSE) AS inventory_parts,
         (SELECT COALESCE(SUM(i.total_minor-COALESCE((SELECT SUM(p.amount_minor) FROM invoice_payments p WHERE p.invoice_id=i.id),0)),0)

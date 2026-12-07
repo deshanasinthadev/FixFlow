@@ -1,29 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { fail } from './operations-store.mjs'
-
-const maxBytes = 2 * 1024 * 1024
-export const maxReceiptBody = Math.ceil(maxBytes / 3) * 4 + 1024
-const signatures = {
-  'application/pdf': Buffer.from('%PDF-'),
-  'image/png': Buffer.from('89504e470d0a1a0a', 'hex'),
-  'image/jpeg': Buffer.from('ffd8ff', 'hex'),
-}
-
-function parseReceipt({ fileName, contentType, base64 }) {
-  if (typeof fileName !== 'string' || !fileName.trim() || fileName.length > 120) {
-    throw fail(400, 'Use a receipt filename of up to 120 characters.')
-  }
-  if (typeof base64 !== 'string' || base64.length > Math.ceil(maxBytes / 3) * 4) {
-    throw fail(413, 'Receipts must be at most 2 MB.')
-  }
-  const bytes = Buffer.from(base64, 'base64')
-  const signature = typeof contentType === 'string' && Object.hasOwn(signatures, contentType) ? signatures[contentType] : null
-  if (bytes.length > maxBytes) throw fail(413, 'Receipts must be at most 2 MB.')
-  if (!signature || !bytes.subarray(0, signature.length).equals(signature) || bytes.toString('base64') !== base64) {
-    throw fail(415, 'Choose a PDF, PNG or JPEG receipt.')
-  }
-  return { fileName: fileName.replace(/[/\\\x00-\x1f\x7f]/g, '_').trim(), contentType, bytes }
-}
+import { parseUpload } from './file-uploads.mjs'
 
 export async function expenseReceipts({ db, user, path, method, readReceiptBody, send, receiptStorage }) {
   const expenseId = path.match(/^\/api\/expenses\/([a-f0-9-]{36})\/receipt$/)?.[1]
@@ -46,7 +23,7 @@ export async function expenseReceipts({ db, user, path, method, readReceiptBody,
   if (!expense) throw fail(404, 'Expense not found.')
   if (expense.reversal_of) throw fail(409, 'Attach the receipt to the original expense.')
 
-  const { bytes, fileName, contentType } = parseReceipt(await readReceiptBody())
+  const { bytes, fileName, contentType } = parseUpload(await readReceiptBody(), ['application/pdf', 'image/png', 'image/jpeg'])
   const objectKey = 'expense-receipts/' + expenseId + '/' + randomUUID()
   await receiptStorage.upload(objectKey, bytes, contentType)
   try {

@@ -629,6 +629,7 @@ export interface RefundInput {
   approvedBy: string
   /** True returns the goods to stock. False for a money-only refund. */
   restoreStock?: boolean
+  returnItems?: Array<{ productId: string; quantity: number }>
   requestKey?: string
 }
 

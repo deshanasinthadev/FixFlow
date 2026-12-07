@@ -116,14 +116,12 @@ export function ProductsPage({ branchId, initialQuery = '', initialLowOnly = fal
     }
   }
 
-  const Th = ({ k, children, right }: { k?: SortKey; children: React.ReactNode; right?: boolean }) => (
+  const sortHeader = (key: SortKey, label: string, right = false) => (
     <th className={right ? 'right' : ''}>
-      {k ? (
-        <button className="th-sort" onClick={() => toggleSort(k)}>
-          {children}
-          {sort.key === k && <span>{sort.dir === 1 ? '▲' : '▼'}</span>}
-        </button>
-      ) : children}
+      <button className="th-sort" onClick={() => toggleSort(key)}>
+        {label}
+        {sort.key === key && <span>{sort.dir === 1 ? '▲' : '▼'}</span>}
+      </button>
     </th>
   )
 
@@ -204,12 +202,12 @@ export function ProductsPage({ branchId, initialQuery = '', initialLowOnly = fal
               <table>
                 <thead>
                   <tr>
-                    <Th k="name">Product</Th>
-                    <Th k="category">Category</Th>
-                    <Th k="stockOnHand" right>On hand</Th>
+                    {sortHeader('name', 'Product')}
+                    {sortHeader('category', 'Category')}
+                    {sortHeader('stockOnHand', 'On hand', true)}
                     <th className="right">Available</th>
-                    {!readOnly && <Th k="costCents" right>Cost</Th>}
-                    <Th k="priceCents" right>Price</Th>
+                    {!readOnly && sortHeader('costCents', 'Cost', true)}
+                    {sortHeader('priceCents', 'Price', true)}
                     <th className="right">VAT</th>
                     <th>Status</th>
                     {!readOnly && <th />}

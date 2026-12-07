@@ -3,12 +3,12 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { hashPassword } from '../../server/authentication/jwt-and-passwords.mjs'
 import { computeDocument } from '../../frontend/connected/src/domain/calculations.ts'
-import { stages } from '../../server/services/repair-progress.mjs'
 import { cases, customers, parts, supplementalKnowledge, technicians } from './demo-catalog.mjs'
 import { demoPassword } from '../../server/demo-environment.mjs'
 import { moveStock } from '../../server/services/operations-store.mjs'
 
 export const id = (group, index) => 'dec0f100-' + String(group).padStart(4, '0') + '-4000-8000-' + String(index + 1).padStart(12, '0')
+const stages = ['received', 'diagnosing', 'repairing', 'testing', 'completed']
 const admin = (index = 0) => id(1, index)
 const technician = (index) => id(2, index)
 const customer = (index) => id(3, index)
@@ -101,7 +101,7 @@ function trainModel(repairs, artifacts) {
   const jobs = repairs.filter((repair) => repair.stage > 0).map(({ category, brand, model, symptoms }) => ({ category, brand, model, symptoms }))
   return new Promise((resolve, reject) => {
     const script = fileURLToPath(new URL('../../ai/train_demo_model.py', import.meta.url))
-    const child = spawn(process.env.FIXFLOW_DEMO_PYTHON || 'python', ['-B', script],
+    const child = spawn(process.env.FIXFLOW_DEMO_PYTHON || (process.platform === 'win32' ? 'py' : 'python3'), ['-B', script],
       { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, signal: AbortSignal.timeout(30_000) })
     let output = ''
     let diagnostics = ''

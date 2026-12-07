@@ -115,6 +115,7 @@ export function PnL() {
 export function FinanceReports() {
   const { data, dashboard } = useApp();
   const [tab, setTab] = useState("Sales");
+  const [now] = useState(Date.now);
   const invoices = data.invoices ?? [];
   const repairs = data.repairs ?? [];
   const products = data.products ?? [];
@@ -129,7 +130,7 @@ export function FinanceReports() {
     Repairs: [
       ["Delivered",repairs.filter((repair) => repair.status === "Delivered").length],
       ["Active",active.length],
-      ["Overdue",active.filter((repair) => repair.dueDate && Date.parse(repair.dueDate)<Date.now()).length],
+      ["Overdue",active.filter((repair) => repair.dueDate && Date.parse(repair.dueDate)<now).length],
       ["Warranty claims",(data.warrantyClaims ?? []).length],
     ],
     Inventory: [

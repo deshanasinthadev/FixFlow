@@ -1,7 +1,20 @@
 import { transaction } from '../config/mysql-connection.mjs'
 import { shortDocumentReference } from '../../frontend/connected/src/lib/format.ts'
+import { proportionalRefund } from '../../frontend/connected/src/domain/sale-refund.ts'
 import { branchId } from './catalog.mjs'
 import { audit, choice, fail, id, identifier, integer, itemLines, methods, moveStock, string } from './operations-store.mjs'
+
+async function saleLines(db, saleIds) {
+  const [lines] = await db.query(`SELECT l.*,COALESCE(returned.quantity,0) AS returned
+    FROM operation_sale_lines l LEFT JOIN (
+      SELECT r.sale_id,m.part_id,SUM(m.quantity_delta) AS quantity
+      FROM operation_refunds r JOIN operation_stock_sources src ON src.source_id=r.id AND src.source_type='refund'
+      JOIN inventory_movements m ON m.id=src.movement_id
+      WHERE r.sale_id IN (?) GROUP BY r.sale_id,m.part_id
+    ) returned ON returned.sale_id=l.sale_id AND returned.part_id=l.part_id
+    WHERE l.sale_id IN (?) ORDER BY l.part_id`, [saleIds, saleIds])
+  return lines
+}
 
 export async function readSales(db, { saleId = null, customerId = null } = {}) {
   const [rows] = await db.execute(`SELECT s.*,a.display_name AS customerName,i.id AS invoiceId,
@@ -11,7 +24,7 @@ export async function readSales(db, { saleId = null, customerId = null } = {}) {
     WHERE (? IS NULL OR s.id=?) AND (? IS NULL OR s.customer_id=?) ORDER BY s.created_at DESC,s.id LIMIT 400`,
   [saleId, saleId, customerId, customerId])
   if (!rows.length) return []
-  const [lines] = await db.query('SELECT * FROM operation_sale_lines WHERE sale_id IN (?) ORDER BY part_id', [rows.map((row) => row.id)])
+  const lines = await saleLines(db, rows.map((row) => row.id))
   return rows.map((sale) => ({
     id: sale.id, branchId, receiptNumber: 'POS-' + shortDocumentReference(sale.id),
     invoiceId: sale.invoiceId, invoiceNumber: 'INV-' + shortDocumentReference(sale.invoiceId),
@@ -23,7 +36,7 @@ export async function readSales(db, { saleId = null, customerId = null } = {}) {
     items: lines.filter((line) => line.sale_id === sale.id).map((line) => ({
       id: line.part_id, productId: line.part_id, productName: line.name, sku: line.sku,
       quantity: line.quantity, unitPrice: line.unit_price_minor, unitCost: line.unit_cost_minor,
-      lineTotal: line.quantity * line.unit_price_minor, isService: Boolean(line.is_service),
+      lineTotal: line.quantity * line.unit_price_minor, isService: Boolean(line.is_service), returnedQuantity: Number(line.returned),
     })),
   }))
 }
@@ -73,25 +86,44 @@ export async function checkout(db, actor, input, options = {}) {
 export async function refund(db, actor, saleId, input, options = {}) {
   const key = identifier(input.requestKey)
   await db.execute('SELECT id FROM accounts WHERE id=? FOR UPDATE', [actor])
-  const [[sale]] = await db.execute('SELECT total_minor FROM operation_sales WHERE id=? FOR UPDATE', [saleId])
+  const [[sale]] = await db.execute('SELECT subtotal_minor,total_minor FROM operation_sales WHERE id=? FOR UPDATE', [saleId])
   if (!sale) throw fail(404, 'Sale not found.')
   const [[duplicate]] = await db.execute('SELECT id FROM operation_refunds WHERE sale_id=? AND request_key=?', [saleId, key])
   if (duplicate) return duplicate.id
   const [[paid]] = await db.execute('SELECT COALESCE(SUM(amount_minor),0) AS total FROM operation_refunds WHERE sale_id=?', [saleId])
   const available = Number(sale.total_minor) - Number(paid.total)
-  const amount = integer(input.amount ?? available, 1, 20_000_000_000)
+  const restoreAll = input.restoreStock === true
+  const requested = input.returnItems === undefined ? [] : itemLines(input.returnItems)
+  if (requested.length && restoreAll) throw fail(400, 'Choose selected quantities or return all goods.')
+  const lines = restoreAll || requested.length ? await saleLines(db, [saleId]) : []
+  const selected = new Map(requested.map(({ part, qty }) => [part, qty]))
+  const returnedLines = []
+  let offset = 0
+  let credit = 0
+  for (const line of lines) {
+    const returned = Number(line.returned)
+    const qty = selected.get(line.part_id) ?? 0
+    if (qty) {
+      if (line.is_service || qty > line.quantity - returned) throw fail(409, 'A selected quantity exceeds the goods still eligible for return.')
+      selected.delete(line.part_id)
+      credit += proportionalRefund(Number(sale.subtotal_minor), Number(sale.total_minor),
+        offset + returned * line.unit_price_minor, qty * line.unit_price_minor)
+      returnedLines.push({ part: line.part_id, qty })
+    } else if (restoreAll && !line.is_service && returned < line.quantity) {
+      returnedLines.push({ part: line.part_id, qty: line.quantity - returned })
+    }
+    offset += line.quantity * line.unit_price_minor
+  }
+  if (selected.size) throw fail(400, 'Choose items on the original sale.')
+  const amount = integer(requested.length ? credit : input.amount ?? available, 1, 20_000_000_000)
   if (amount > available) throw fail(409, 'Refund exceeds the sale’s remaining balance.')
-  const restore = input.restoreStock === true
-  if (restore && amount !== Number(sale.total_minor)) throw fail(400, 'Returning all stock requires a full refund.')
+  if (restoreAll && amount !== Number(sale.total_minor)) throw fail(400, 'Returning all stock requires a full refund.')
   const reason = string(input.reason, 500, 'the reason')
   const refundId = options.id ?? id()
   const at = options.at ?? new Date()
   await db.execute(`INSERT INTO operation_refunds (id,sale_id,actor_id,amount_minor,reason,restocked,request_key,created_at)
-    VALUES (?,?,?,?,?,?,?,?)`, [refundId, saleId, actor, amount, reason, restore, key, at])
-  if (restore) {
-    const [lines] = await db.execute('SELECT part_id,quantity FROM operation_sale_lines WHERE sale_id=? AND is_service=FALSE ORDER BY part_id', [saleId])
-    for (const line of lines) await moveStock(db, { partId: line.part_id, actor, delta: line.quantity, source: 'refund', sourceId: refundId, reason, at })
-  }
+    VALUES (?,?,?,?,?,?,?,?)`, [refundId, saleId, actor, amount, reason, returnedLines.length > 0, key, at])
+  for (const line of returnedLines) await moveStock(db, { partId: line.part, actor, delta: line.qty, source: 'refund', sourceId: refundId, reason, at })
   await audit(db, actor, 'refund', 'sale', saleId, at)
   return refundId
 }

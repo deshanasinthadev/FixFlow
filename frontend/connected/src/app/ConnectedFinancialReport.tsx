@@ -10,7 +10,7 @@ type Figures = {
 }
 type Point = Figures & { period: string }
 type Report = { from: string; through: string; total: Figures; series: Point[]; outstanding: number; unpricedRepairMovements: number }
-const ranges = { today: 'Today', week: 'This Week', month: 'This Month', year: 'This Year' }
+const ranges = { today: 'Today', week: 'This Week', month: 'This Month', year: 'This Year', custom: 'Custom' }
 const measures = [
   ['Sales receipts', 'sales'], ['Repair receipts', 'repairs'], ['Refunds', 'refunds'], ['Net revenue', 'revenue'],
   ['Cost of goods', 'cost'], ['Gross profit', 'gross'], ['Operating expenses', 'expenses'], ['Net profit', 'profit'],
@@ -52,17 +52,18 @@ export default function ConnectedFinancialReport({ api, navigate, compact = fals
   api: ConnectedApi; navigate: (page: string, param?: string) => void; compact?: boolean; refresh?: number
 }) {
   const [range, setRange] = useState<keyof typeof ranges>('week')
+  const [customRange, setCustomRange] = useState('')
   const [report, setReport] = useState<Report>()
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
   useEffect(() => {
+    if (range === 'custom' && !customRange) return
     const controller = new AbortController()
-    setError('')
-    void api<Report>('/api/financial-report?range=' + range, undefined, controller.signal)
-      .then((result) => { if (!controller.signal.aborted) setReport(result) })
+    void api<Report>('/api/financial-report?range=' + range + (range === 'custom' ? '&' + customRange : ''), undefined, controller.signal)
+      .then((result) => { if (!controller.signal.aborted) { setError(''); setReport(result) } })
       .catch((failure: Error) => { if (!controller.signal.aborted) setError(failure.message) })
     return () => controller.abort()
-  }, [range, revision, refresh, api])
+  }, [range, customRange, revision, refresh, api])
   const exportReport = () => {
     if (!report) return
     downloadText('fixflow-financial-' + range + '.csv', toCsv(['Period','Revenue (LKR cents)','Expenses (LKR cents)','Net profit (LKR cents)'],
@@ -74,12 +75,26 @@ export default function ConnectedFinancialReport({ api, navigate, compact = fals
       <div className="chart-toggle">
         {Object.entries(ranges).map(([key, label]) => <button key={key} type="button" aria-pressed={range === key}
           className={range === key ? 'active' : ''} onClick={() => {
-            if (range !== key) { setReport(undefined); setRange(key as keyof typeof ranges) }
+            if (range !== key) { setError(''); setReport(undefined); setRange(key as keyof typeof ranges) }
           }}>{label}</button>)}
       </div>
     </div>
+    {range === 'custom' && <form className="form-grid" onSubmit={(event) => {
+      event.preventDefault()
+      const values = new FormData(event.currentTarget)
+      const query = new URLSearchParams({ from: String(values.get('from')), through: String(values.get('through')) }).toString()
+      if (query !== customRange) {
+        setError('')
+        setReport(undefined)
+        setCustomRange(query)
+      }
+    }}>
+      <label>From<input name="from" type="date" required defaultValue={new URLSearchParams(customRange).get('from') ?? ''} /></label>
+      <label>Through<input name="through" type="date" required defaultValue={new URLSearchParams(customRange).get('through') ?? ''} /></label>
+      <button className="btn secondary">Apply dates</button>
+    </form>}
     {error && <p role="alert" className="danger-text">{error}</p>}
-    {!error && !report && <p role="status">Loading financial records…</p>}
+    {!error && !report && (range !== 'custom' || customRange) && <p role="status">Loading financial records…</p>}
     {report && <>
       <div className="info-list">
         <div><button className="btn ghost" onClick={() => navigate('Sales')}>Sales receipts ({report.total.saleCount})</button><strong>{formatLKR(report.total.sales)}</strong></div>

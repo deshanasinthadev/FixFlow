@@ -1,11 +1,11 @@
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
-import { issueToken, verifyToken, hashPassword, verifyPassword } from './authentication/jwt-and-passwords.mjs'
+import { issueToken, tokenDigest, verifyTokenClaims, hashPassword, verifyPassword } from './authentication/jwt-and-passwords.mjs'
 import { connect, migrate, transaction } from './config/mysql-connection.mjs'
 import { rankedTechnicians } from './services/technician-allocation.mjs'
 import { commerce } from './services/commerce.mjs'
 import { handleCopilot } from './services/copilot.mjs'
-import { createRepair, validateIntake } from './services/repair-intake.mjs'
+import { createRepair, repairPriority, validateIntake } from './services/repair-intake.mjs'
 import { advanceRepair, terminalRepairs } from './services/repair-progress.mjs'
 import { configureCopilotProvider } from './services/copilot-provider.mjs'
 import { demoEmail, demoPassword, isDemoDatabase, requireDemoEnvironment, requireSeededDemo } from './demo-environment.mjs'
@@ -16,7 +16,9 @@ import { purchasing } from './services/purchasing.mjs'
 import { repairDocuments } from './services/repair-documents.mjs'
 import { retail } from './services/retail.mjs'
 import { configureCloudStorage } from './config/cloud-storage.mjs'
-import { expenseReceipts, maxReceiptBody } from './services/expense-receipts.mjs'
+import { expenseReceipts } from './services/expense-receipts.mjs'
+import { maxUploadBody } from './services/file-uploads.mjs'
+import { repairPhotos } from './services/repair-photos.mjs'
 
 const env = process.env
 for (const key of ['MYSQL_HOST', 'MYSQL_USER', 'MYSQL_DATABASE', 'FRONTEND_ORIGIN']) {
@@ -110,7 +112,9 @@ async function route(request, url, send) {
   const pathname = url.pathname
   if (pathname === '/api/health' && method === 'GET') {
     await db.query('SELECT 1')
-    return send(200, { status: 'ready', ...(demoMode && { demoMode: true }), ...(receiptStorage && { expenseReceipts: true }) })
+    return send(200, { status: 'ready', ...(demoMode && {
+      demoMode: true, database: env.MYSQL_DATABASE, frontend: env.FRONTEND_ORIGIN, predictor: mlOrigin?.origin,
+    }), ...(receiptStorage && { expenseReceipts: true, repairPhotos: true }) })
   }
   if (method === 'POST' && ['/api/register', '/api/login'].includes(pathname)) {
     limitAuth(request)
@@ -136,9 +140,18 @@ async function route(request, url, send) {
     return send(200, { id: account.id, token: issueToken(account.id, env.JWT_SECRET), name: account.display_name, role: account.role })
   }
 
-  const id = verifyToken(request.headers.authorization?.replace(/^Bearer /, ''), env.JWT_SECRET)
-  if (!id) throw error(401, 'Sign in to continue.')
-  const [[user]] = await db.execute('SELECT id,role,email,display_name FROM accounts WHERE id = ? AND active = TRUE', [id])
+  const token = request.headers.authorization?.match(/^Bearer (\S+)$/)?.[1]
+  const claims = verifyTokenClaims(token, env.JWT_SECRET)
+  if (!claims) throw error(401, 'Sign in to continue.')
+  const id = claims.sub
+  const digest = tokenDigest(token)
+  if (pathname === '/api/logout' && method === 'POST') {
+    await db.query('DELETE FROM auth_revocations WHERE expires_at <= UTC_TIMESTAMP()')
+    await db.execute('INSERT IGNORE INTO auth_revocations (token_digest,expires_at) VALUES (?,?)', [digest, new Date(claims.exp * 1000)])
+    return send(200, { signedOut: true })
+  }
+  const [[user]] = await db.execute(`SELECT id,role,email,display_name FROM accounts WHERE id=? AND active=TRUE
+    AND NOT EXISTS (SELECT 1 FROM auth_revocations WHERE token_digest=?)`, [id, digest])
   if (!user) throw error(401, 'Sign in to continue.')
   const [ownership, values] = scope(user)
   if (pathname === '/api/session' && method === 'GET') return send(200, { id, role: user.role, name: user.display_name, email: user.email })
@@ -150,14 +163,18 @@ async function route(request, url, send) {
   if (await handleCopilot({ db, user, url, method, readBody: () => body(request), field, error, send, ownership, values, mlOrigin, copilotProvider })) return
   const context = { db, user, path: pathname, search: url.searchParams, method,
     readBody: () => body(request, pathname === '/api/catalog-imports' ? 96_000 : 8192),
-    readReceiptBody: () => body(request, maxReceiptBody), receiptStorage, field, error, send, ownership, scopeValues: values }
-  for (const handle of [commerce, catalog, directory, expenseReceipts, finance, purchasing, retail, repairDocuments]) {
+    readReceiptBody: () => body(request, maxUploadBody), receiptStorage, field, error, send, ownership, scopeValues: values }
+  for (const handle of [commerce, catalog, directory, expenseReceipts, repairPhotos, finance, purchasing, retail, repairDocuments]) {
     if (await handle(context)) return
   }
   if (pathname === '/api/repairs' && method === 'GET') {
-    const [rows] = await db.execute(`SELECT j.id,j.status,j.complaint,j.created_at,d.category,d.brand,d.model,${user.role === 'customer' ? 'NULL' : 'a.display_name'} AS technician,deadline.expected_at
+    const [rows] = await db.execute(`SELECT j.id,j.status,j.complaint,j.priority,j.created_at,d.category,d.brand,d.model,
+      ${user.role === 'customer' ? 'NULL' : 'a.display_name'} AS technician,
+      ${user.role === 'customer' ? 'NULL' : 'assignment.reason'} AS assignment_reason,deadline.expected_at
       FROM repair_jobs j JOIN repair_devices d ON d.id = j.device_id
-      LEFT JOIN accounts a ON a.id=j.technician_id LEFT JOIN repair_deadlines deadline ON deadline.repair_id=j.id WHERE ${ownership}
+      LEFT JOIN accounts a ON a.id=j.technician_id LEFT JOIN repair_deadlines deadline ON deadline.repair_id=j.id
+      LEFT JOIN repair_assignments assignment ON assignment.id=(SELECT MAX(r.id) FROM repair_assignments r WHERE r.repair_id=j.id)
+      WHERE ${ownership}
       ORDER BY j.created_at DESC,j.id DESC LIMIT ?`, [...values, demoMode ? 1000 : 100])
     return send(200, rows)
   }
@@ -176,20 +193,23 @@ async function route(request, url, send) {
     return send(201, result)
   }
   if (pathname === '/api/devices' && method === 'GET') {
-    if (user.role !== 'customer') throw error(403, 'Customer account required.')
-    const [devices] = await db.execute('SELECT id,category,brand,model FROM repair_devices WHERE customer_id=? ORDER BY brand,model,id', [id])
+    if (user.role === 'technician') throw error(403, 'Customer or administrator account required.')
+    const customer = user.role === 'admin' ? field(url.searchParams.get('customer'), 36) : id
+    const [devices] = await db.execute('SELECT id,category,brand,model FROM repair_devices WHERE customer_id=? ORDER BY brand,model,id', [customer])
     return send(200, devices)
   }
   const detailsId = pathname.match(/^\/api\/repairs\/([a-f0-9-]{36})\/details$/)?.[1]
   if (detailsId && method === 'POST') {
-    const complaint = field((await body(request)).complaint, 2000)
+    const input = await body(request)
+    const complaint = field(input.complaint, 2000)
+    const priority = input.priority === undefined ? null : repairPriority(input.priority, error)
     await transaction(db, async (connection) => {
       const [[job]] = await connection.execute(`SELECT j.status FROM repair_jobs j JOIN repair_devices d ON d.id=j.device_id
         WHERE j.id=? AND ${ownership} FOR UPDATE`, [detailsId, ...values])
       if (!job) throw error(404, 'Repair not found.')
       if (terminalRepairs.includes(job.status) || (user.role === 'customer' && job.status !== 'received'))
         throw error(409, 'This repair can no longer be edited.')
-      await connection.execute('UPDATE repair_jobs SET complaint=? WHERE id=?', [complaint, detailsId])
+      await connection.execute('UPDATE repair_jobs SET complaint=?,priority=COALESCE(?,priority) WHERE id=?', [complaint, priority, detailsId])
       await connection.execute('INSERT INTO operation_audit (actor_id,action,target_kind,target_id) VALUES (?,\'edit\',\'repair\',?)', [id, detailsId])
     })
     return send(200, { updated: true })
@@ -252,8 +272,8 @@ async function route(request, url, send) {
     throw error(403, 'Administrator account required.')
   if (pathname === '/api/staff' && method === 'GET') {
     const [rows] = await db.query(`SELECT a.id,a.display_name,a.email,a.active,c.available,c.capacity_minutes,c.specializations,c.skills,
-      COUNT(CASE WHEN j.status NOT IN ('completed','collected','cancelled') THEN 1 END) AS active_jobs,
-      COUNT(CASE WHEN j.status IN ('completed','collected') THEN 1 END) AS completed_jobs
+      COUNT(CASE WHEN j.status NOT IN ('completed','ready_for_collection','collected','cancelled') THEN 1 END) AS active_jobs,
+      COUNT(CASE WHEN j.status IN ('completed','ready_for_collection','collected') THEN 1 END) AS completed_jobs
       FROM accounts a LEFT JOIN technician_capacity c ON c.technician_id=a.id LEFT JOIN repair_jobs j ON j.technician_id=a.id
       WHERE a.role='technician' GROUP BY a.id,c.technician_id ORDER BY a.display_name`)
     return send(200, rows)

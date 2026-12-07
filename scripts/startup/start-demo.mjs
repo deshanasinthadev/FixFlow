@@ -58,33 +58,39 @@ async function verifyDatabase(pool, schema) {
   }
 }
 
-function verifyFreePort(url) {
+function portInUse(url) {
   return new Promise((resolve, reject) => {
     const socket = createConnection({ host: url.hostname, port: Number(url.port || 80) })
-    socket.once('connect', () => { socket.destroy(); reject(new Error('Port already in use at ' + url.origin + '. Close that service or use its running demo.')) })
-    socket.once('error', (error) => error.code === 'ECONNREFUSED' ? resolve() : reject(error))
+    socket.once('connect', () => { socket.destroy(); resolve(true) })
+    socket.once('error', (error) => error.code === 'ECONNREFUSED' ? resolve(false) : reject(error))
     socket.setTimeout(2000, () => { socket.destroy(); reject(new Error('Timed out checking ' + url.origin)) })
   })
 }
 
-async function waitFor(url, check, service) {
+async function healthy(url, check) {
+  try {
+    // Node's Fetch implementation blocks port 4190.
+    const payload = await new Promise((resolve, reject) => {
+      const request = get(url, { timeout: 3000 }, (response) => {
+        let body = ''
+        response.setEncoding('utf8')
+        response.on('data', (chunk) => { body += chunk })
+        response.on('error', reject)
+        response.on('end', () => resolve(response.statusCode === 200 ? body : null))
+      })
+      request.once('timeout', () => request.destroy(new Error('Health probe timed out.')))
+      request.once('error', reject)
+    })
+    return payload !== null && check(payload)
+  } catch {
+    return false
+  }
+}
+
+async function waitFor({ url, check, service }) {
   const until = Date.now() + 60_000
   while (!stopping && Date.now() < until) {
-    try {
-      // Node's Fetch implementation blocks port 4190. Probe the known local services directly.
-      const payload = await new Promise((resolve, reject) => {
-        const request = get(url, { timeout: 3000 }, (response) => {
-          let body = ''
-          response.setEncoding('utf8')
-          response.on('data', (chunk) => { body += chunk })
-          response.on('error', reject)
-          response.on('end', () => resolve(response.statusCode === 200 ? body : null))
-        })
-        request.once('timeout', () => request.destroy(new Error('Health probe timed out.')))
-        request.once('error', reject)
-      })
-      if (payload !== null && check(payload)) return
-    } catch { /* The process may still be starting. */ }
+    if (await healthy(url, check)) return
     await delay(300)
   }
   throw new Error(service + ' did not become ready at ' + url)
@@ -93,61 +99,78 @@ async function waitFor(url, check, service) {
 process.on('SIGINT', stop)
 process.on('SIGTERM', stop)
 
-try {
+async function start() {
+  const args = process.argv.slice(2)
+  if (args.length && (args.length !== 1 || args[0] !== '--demo')) throw new Error('Usage: START_FIXFLOW.bat [--demo]')
+  const seed = args.includes('--demo')
   if (Number(process.versions.node.split('.')[0]) < 24) throw new Error('Use Node.js 24 or later.')
   const connected = await loadSettings('server/.env.demo')
-  const next = await loadSettings('frontend/.env.local')
   const { requireDemoEnvironment } = await import(new URL('server/demo-environment.mjs', root))
   requireDemoEnvironment(connected)
   const api = loopback('http://127.0.0.1:' + (connected.PORT ?? 4190), 'API port')
   const frontend = loopback(connected.FRONTEND_ORIGIN, 'FRONTEND_ORIGIN')
   const predictor = loopback(connected.ML_ORIGIN || 'http://127.0.0.1:4191', 'ML_ORIGIN')
-  const nextSite = loopback('http://127.0.0.1:' + (process.env.FIXFLOW_NEXT_PORT || 3001), 'Next demo port')
-  if (next.FIXFLOW_ML_URL && loopback(next.FIXFLOW_ML_URL, 'FIXFLOW_ML_URL').origin !== predictor.origin) {
-    throw new Error('Use the same Python URL in server/.env.demo and frontend/.env.local.')
-  }
-  if (new Set([api.origin, frontend.origin, predictor.origin, nextSite.origin]).size !== 4) {
+  if (new Set([api.origin, frontend.origin, predictor.origin]).size !== 3) {
     throw new Error('Assign a separate local port to each FixFlow process.')
   }
-  await Promise.all([api, frontend, predictor, nextSite].map(verifyFreePort))
-  Object.assign(connected, { FIXFLOW_STORAGE_BUCKET: '', ML_ORIGIN: predictor.origin,
+  const model = new URL('ai/artifacts/demo-model.json', root)
+  const readModel = async () => JSON.parse(await readFile(model, 'utf8'))
+  let modelVersion
+  const predictorHealth = { url: new URL('/health', predictor), service: 'Python predictor',
+    check: (body) => JSON.parse(body).model_version === modelVersion && Boolean(modelVersion) }
+  const apiHealth = { url: new URL('/api/health', api), service: 'Connected API', check: (body) => {
+    const health = JSON.parse(body)
+    return health.demoMode === true && health.database === connected.MYSQL_DATABASE &&
+      health.frontend === frontend.origin && health.predictor === predictor.origin
+  } }
+  const frontendHealth = { url: new URL('/src/main.tsx', frontend), service: 'Connected React frontend',
+    check: (body) => body.includes('ConnectedWorkspace') && body.includes(JSON.stringify(api.origin)) }
+  const ports = [predictor, api, frontend]
+  const used = await Promise.all(ports.map(portInUse))
+  if (used.some(Boolean)) {
+    if (used.every(Boolean)) {
+      modelVersion = (await readModel().catch(() => ({}))).version
+      const checks = await Promise.all([predictorHealth, apiHealth, frontendHealth].map(({ url, check }) => healthy(url, check)))
+      if (checks.every(Boolean)) {
+        console.log('Connected FixFlow is already running at ' + frontend.origin + '/')
+        return
+      }
+    }
+    throw new Error('Port already in use at ' + ports.filter((_, index) => used[index]).map((url) => url.origin).join(', ') +
+      '. Stop the service you own or configure separate ports.')
+  }
+  Object.assign(connected, { ML_ORIGIN: predictor.origin, FRONTEND_ORIGIN: frontend.origin,
     FIXFLOW_DEMO_PYTHON: connected.FIXFLOW_DEMO_PYTHON || 'py' })
-  next.FIXFLOW_ML_URL = predictor.origin
 
   const { connect } = await import(new URL('server/config/mysql-connection.mjs', root))
-  const { createDemoPool } = await import(new URL('frontend/src/server/database/demo-connection.ts', root))
   await verifyDatabase(connect(connected), connected.MYSQL_DATABASE)
-  const nextMysqlPort = await verifyDatabase(createDemoPool(next), 'fixflow_demo_next')
-  const model = new URL('ai/artifacts/demo-model.json', root)
+  const python = connected.FIXFLOW_DEMO_PYTHON
+  await launch(python, ['-c', 'import sys; sys.exit(0) if sys.version_info >= (3, 10) else sys.exit("Use Python 3.10 or later.")'], './', connected)
+    .catch((cause) => { throw new Error('Python 3.10+ is required. Check FIXFLOW_DEMO_PYTHON. ' + cause.message) })
   if (!await access(model).then(() => true, () => false)) {
     await launch(node, ['scripts/setup/train-demo-model.mjs'], './', connected)
   }
-  const python = connected.FIXFLOW_DEMO_PYTHON
+  modelVersion = (await readModel()).version
   const ml = launch(python, ['-B', '-u', 'ai/prediction_api.py', fileURLToPath(model), '--port', predictor.port || '80'], './', connected)
-  const live = async (url, condition, name, child) => Promise.race([
-    waitFor(url, condition, name), child.then(() => { throw new Error(name + ' stopped before becoming ready.') }),
+  const live = async (health, child) => Promise.race([
+    waitFor(health), child.then(() => { throw new Error(health.service + ' stopped before becoming ready.') }),
   ])
-  await live(new URL('/health', predictor), (body) => Boolean(JSON.parse(body).model_version), 'Python predictor', ml)
-  await launch(node, ['demo-seed.mjs', 'seed'], 'server/', connected)
-  await launch(node, ['scripts/seed-demo-database.mjs'], 'frontend/', next)
+  await live(predictorHealth, ml)
+  await launch(node, ['demo-seed.mjs', seed ? 'seed' : 'check'], 'server/', connected)
+    .catch((cause) => { throw new Error(seed ? cause.message : 'Demo data check failed. For a new demo, start with START_FIXFLOW.bat --demo.') })
 
   const backend = launch(node, ['index.mjs'], 'server/', connected)
-  await live(new URL('/api/health', api), (body) => JSON.parse(body).demoMode === true, 'Connected API', backend)
+  await live(apiHealth, backend)
   const vite = launch(node, ['node_modules/vite/bin/vite.js', '--host', frontend.hostname, '--port', frontend.port || '80', '--strictPort'],
     'frontend/connected/', { ...process.env, VITE_FIXFLOW_API: api.origin })
-  const nextApp = launch(node, ['node_modules/next/dist/bin/next', 'dev', '--webpack', '--hostname', nextSite.hostname, '--port', nextSite.port || '80'],
-    'frontend/', next)
-  await Promise.all([
-    live(frontend, (body) => body.includes('/src/main.tsx'), 'Connected frontend', vite),
-    live(new URL('/api/health', nextSite), (body) => {
-      const health = JSON.parse(body)
-      return health.connection?.database_name === 'fixflow_demo_next' && health.connection.mysql_port === nextMysqlPort
-    }, 'Next.js demo', nextApp),
-  ])
+  await live(frontendHealth, vite)
   console.log('\nConnected FixFlow demo  ' + frontend.origin + '/')
-  console.log('Next.js FixFlow demo    ' + nextSite.origin + '/')
-  console.log('Keep this window open. Press Ctrl+C to stop the demo applications.')
-  await Promise.race([ml, backend, vite, nextApp])
+  console.log('Keep this window open. Press Ctrl+C to stop FixFlow.')
+  await Promise.race([ml, backend, vite])
+}
+
+try {
+  await start()
 } catch (error) {
   if (!stopping) {
     console.error('FixFlow demo startup failed. ' + error.message)

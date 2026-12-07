@@ -17,11 +17,11 @@ import ConnectedFinancialReport from './ConnectedFinancialReport'
 import { ConnectedCustomers, ConnectedInvoices, ConnectedQuotes, ConnectedTechnicians, ConnectedWarranties } from './ConnectedRecords'
 import { connectedBranch, connectedData } from './connected-data'
 import Copilot from './Copilot'
+import RepairPhotos from './RepairPhotos'
 import { buildHash, readHash, slugify, writeHash } from './routes'
+import { closedRepairStatuses, connectedRepairPriorities, connectedRepairStatuses, connectedRepairTransitions, type ConnectedRepairStatus } from '../domain/connected-repair'
 
 type Session = { id: string; token: string; name: string; email?: string; role: 'customer' | 'admin' | 'technician' }
-const stages = ['received', 'diagnosing', 'repairing', 'testing', 'completed', 'collected']
-const statusOptions = [...stages, 'cancelled']
 const nav: Record<Session['role'], Array<[string, IconName]>> = {
   admin: [['Dashboard','grid'],['Repairs','tool'],['Customers','users'],['Team','team'],['POS','cart'],['Sales','sale'],['Cash Register','cash'],
     ['Inventory','box'],['Stock Adjustments','package'],['Purchases','truck'],['Quotations','file'],['Invoices','file'],
@@ -33,7 +33,8 @@ const home = (role: Session['role']) => role === 'admin' ? 'Dashboard' : 'Repair
 type SearchResult = { kind: string; id: string; repairId?: string; label: string; detail: string }
 const categories = ['laptop', 'desktop', 'mobile', 'tablet', 'other']
 type Device = { id: string; category: string; brand: string; model: string }
-type Repair = Device & { status: string; complaint: string; technician: string | null; expected_at: string | null }
+type Repair = Device & { status: ConnectedRepairStatus; priority: string; complaint: string; technician: string | null;
+  assignment_reason: string | null; expected_at: string | null }
 type History = { status: string; created_at: string }
 type Technician = { id: string; display_name: string }
 type Notification = { id: string; message: string; read_at: string | null }
@@ -58,6 +59,12 @@ function DiagnosisResult({ diagnosis }: { diagnosis: Diagnosis }) {
   </>
 }
 
+function RepairPriority({ value = 'normal' }: { value?: string }) {
+  return <label>Priority<select name="priority" defaultValue={value}>
+    {connectedRepairPriorities.map((priority) => <option key={priority}>{priority}</option>)}
+  </select></label>
+}
+
 export default function ConnectedWorkspace({ base }: { base: string }) {
   const sessionKey = 'fixflow-connected:' + base
   const [session, setSession] = useState<Session | undefined>(() => {
@@ -69,10 +76,14 @@ export default function ConnectedWorkspace({ base }: { base: string }) {
   const [register, setRegister] = useState(false)
   const [demoMode, setDemoMode] = useState(false)
   const [receiptsEnabled, setReceiptsEnabled] = useState(false)
+  const [photosEnabled, setPhotosEnabled] = useState(false)
+  const [healthError, setHealthError] = useState('')
+  const [healthAttempt, setHealthAttempt] = useState(0)
   const [devices, setDevices] = useState<Device[]>([])
   const [deviceId, setDeviceId] = useState('')
   const [availability, setAvailability] = useState<Availability | null>()
   const [repairs, setRepairs] = useState<Repair[]>([])
+  const [now, setNow] = useState(Date.now)
   const [search, setSearch] = useState('')
   const [stageFilter, setStageFilter] = useState('')
   const [selected, setSelected] = useState('')
@@ -98,6 +109,8 @@ export default function ConnectedWorkspace({ base }: { base: string }) {
   const [searchError, setSearchError] = useState('')
   const [editRepair, setEditRepair] = useState(false)
   const [intake, setIntake] = useState(false)
+  const [intakeCustomer, setIntakeCustomer] = useState('')
+  const [intakeDevices, setIntakeDevices] = useState<Device[]>([])
   const [cart, setCart] = useState<Record<string, number>>({})
   const [customers, setCustomers] = useState<Array<{ id: string; fullName: string; active: boolean }>>([])
   const job = repairs.find((repair) => repair.id === selected)
@@ -108,15 +121,20 @@ export default function ConnectedWorkspace({ base }: { base: string }) {
   useEffect(() => {
     const controller = new AbortController()
     void fetch(new URL('/api/health', base), { signal: controller.signal })
-      .then((response) => response.ok ? response.json() : null)
+      .then((response) => {
+        if (!response.ok) throw new Error('FixFlow API is unavailable.')
+        return response.json()
+      })
       .then((health) => {
         if (controller.signal.aborted) return
+        setHealthError('')
         setDemoMode(health?.demoMode === true)
         setReceiptsEnabled(health?.expenseReceipts === true)
+        setPhotosEnabled(health?.repairPhotos === true)
       })
-      .catch(() => {})
+      .catch(() => { if (!controller.signal.aborted) setHealthError('The FixFlow API is unavailable. Check that the connected service is running.') })
     return () => controller.abort()
-  }, [base])
+  }, [base, healthAttempt])
 
   const logout = useCallback(() => {
     try { sessionStorage.removeItem(sessionKey) } catch { /* storage may be unavailable */ }
@@ -124,7 +142,8 @@ export default function ConnectedWorkspace({ base }: { base: string }) {
     setTechnicians([]); setCustomers([]); setCart({}); setMenu(''); setIntake(false); setEditRepair(false)
     setNotifications([]); setMessages([])
     setChecks([]); setReviews([]); setSuggestions([])
-    setDevices([]); setDeviceId(''); setAvailability(undefined); setSearch(''); setStageFilter(''); setError('')
+    setDevices([]); setDeviceId(''); setIntakeCustomer(''); setIntakeDevices([])
+    setAvailability(undefined); setSearch(''); setStageFilter(''); setError('')
     writeHash('#/login', true)
   }, [sessionKey])
 
@@ -164,6 +183,12 @@ export default function ConnectedWorkspace({ base }: { base: string }) {
     setSelected(repair)
   }
 
+  function updateSearch(value: string) {
+    setGlobalSearch(value)
+    setSearchResults([])
+    setSearchError('')
+  }
+
   useEffect(() => {
     const role = session?.role
     if (!role) return
@@ -188,7 +213,7 @@ export default function ConnectedWorkspace({ base }: { base: string }) {
     const keyboard = (event: KeyboardEvent) => {
       if (event.key === 'Escape') { setMenu(''); setMobile(false) }
       if (token && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault(); setMenu('search')
+        event.preventDefault(); updateSearch(''); setMenu('search')
       }
     }
     window.addEventListener('keydown', keyboard)
@@ -196,7 +221,6 @@ export default function ConnectedWorkspace({ base }: { base: string }) {
   }, [token])
 
   useEffect(() => {
-    setSearchResults([]); setSearchError('')
     if (menu !== 'search' || globalSearch.trim().length < 2) return
     const controller = new AbortController()
     const timer = window.setTimeout(() => {
@@ -229,6 +253,7 @@ export default function ConnectedWorkspace({ base }: { base: string }) {
           session.role !== 'customer' ? api<SavedDiagnosis[]>(`/api/repairs/${selected}/diagnostic-suggestions`, undefined, controller.signal) : [],
         ]) : [[], [], [], [], []]
         if (!controller.signal.aborted) {
+          setNow(Date.now())
           setRepairs(records); setHistory(events); setMessages(conversation); setNotifications(alerts); setChecks(inspections); setReviews(reviewed)
           setDevices(registered); setSuggestions(predictions)
         }
@@ -246,8 +271,11 @@ export default function ConnectedWorkspace({ base }: { base: string }) {
   useEffect(() => {
     if (session?.role !== 'admin') return
     const controller = new AbortController()
+    // The API callback changes session state only after an asynchronous response.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void api<Technician[]>('/api/technicians', undefined, controller.signal)
-      .then(setTechnicians).catch((failure: Error) => { if (!controller.signal.aborted) setError(failure.message) })
+      .then((rows) => { if (!controller.signal.aborted) setTechnicians(rows) })
+      .catch((failure: Error) => { if (!controller.signal.aborted) setError(failure.message) })
     if (intake) void api<typeof customers>('/api/customers', undefined, controller.signal)
       .then((rows) => { if (!controller.signal.aborted) setCustomers(rows.filter((row) => row.active)) })
       .catch((failure: Error) => { if (!controller.signal.aborted) setError(failure.message) })
@@ -255,8 +283,21 @@ export default function ConnectedWorkspace({ base }: { base: string }) {
   }, [api, session, intake, view])
 
   useEffect(() => {
+    if (!intake || !intakeCustomer || session?.role !== 'admin') return
+    const controller = new AbortController()
+    // The API callback changes session state only after an asynchronous response.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void api<Device[]>('/api/devices?customer=' + encodeURIComponent(intakeCustomer), undefined, controller.signal)
+      .then((rows) => { if (!controller.signal.aborted) setIntakeDevices(rows) })
+      .catch((failure: Error) => { if (!controller.signal.aborted) setError(failure.message) })
+    return () => controller.abort()
+  }, [api, session?.role, intake, intakeCustomer])
+
+  useEffect(() => {
     if (session?.role !== 'technician') return
     const controller = new AbortController()
+    // The API callback changes session state only after an asynchronous response.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void api<Availability | null>('/api/availability', undefined, controller.signal)
       .then((profile) => { if (!controller.signal.aborted) setAvailability(profile) })
       .catch((failure: Error) => { if (!controller.signal.aborted) setError(failure.message) })
@@ -269,6 +310,8 @@ export default function ConnectedWorkspace({ base }: { base: string }) {
     catch (failure) { setError(failure instanceof Error ? failure.message : 'Request failed.') }
     finally { setBusy(false) }
   }
+
+  const signOut = () => void run(async () => { await api('/api/logout', {}); logout() })
 
   function submit(event: FormEvent<HTMLFormElement>, operation: (payload: object) => Promise<void>) {
     event.preventDefault()
@@ -286,6 +329,9 @@ export default function ConnectedWorkspace({ base }: { base: string }) {
       submit(event, async (payload) => applySession(await api<Session>(register ? '/api/register' : '/api/login', payload)))}>
       <h1>{register ? 'Create a customer account' : 'Sign in to FixFlow'}</h1>
       {demoMode && <p><strong>Demo Mode</strong> · Synthetic records and simulated payments</p>}
+      {healthError && <div role="alert" className="danger-text">{healthError}{' '}
+        <button className="btn secondary" type="button" onClick={() => { setHealthError(''); setHealthAttempt((attempt) => attempt + 1) }}>Retry connection</button>
+      </div>}
       {register && <label>Name<input name="name" required maxLength={100} /></label>}
       <label>Email<input name="email" type="email" required autoComplete="email" /></label>
       <label>Password<input name="password" type="password" required minLength={demoMode && !register ? 11 : 12} maxLength={128} autoComplete={register ? 'new-password' : 'current-password'} /></label>
@@ -295,8 +341,9 @@ export default function ConnectedWorkspace({ base }: { base: string }) {
     </form></div>
   </div>
 
-  const next = job && stages.includes(job.status) ? stages[stages.indexOf(job.status) + 1] : undefined
-  const closed = job && ['completed', 'collected', 'cancelled'].includes(job.status)
+  const nextStages = job ? connectedRepairTransitions[job.status] ?? [] : []
+  const closed = job && closedRepairStatuses.includes(job.status)
+  const registeredDevices = session.role === 'customer' ? devices : intakeDevices
   const repairView = view === 'Dashboard' || view === 'Repairs' || view === 'Support'
   const notices = <section className="card"><h2>Notifications</h2>
     {notifications.length === 0 && <p>No notifications yet.</p>}
@@ -321,7 +368,7 @@ export default function ConnectedWorkspace({ base }: { base: string }) {
     <div className="shell">
     <header className="topbar">
       <button className="icon-btn mobile-menu" aria-label="Open navigation" onClick={() => setMobile(true)}><Icon name="menu"/></button>
-      <button className="global-search" aria-label="Global search" onClick={() => { setGlobalSearch(''); setMenu('search') }}><Icon name="search"/><span>Search workspace</span><kbd>Ctrl K</kbd></button>
+      <button className="global-search" aria-label="Global search" onClick={() => { updateSearch(''); setMenu('search') }}><Icon name="search"/><span>Search workspace</span><kbd>Ctrl K</kbd></button>
       <div className="top-actions">
         <button className="icon-btn" aria-label="Quick actions" onClick={() => setMenu(menu === 'quick' ? '' : 'quick')}><Icon name="plus"/></button>
         <button className="icon-btn" aria-label="Switch theme" onClick={() => setDark(!dark)}><Icon name={dark ? 'sun' : 'moon'}/></button>
@@ -329,9 +376,9 @@ export default function ConnectedWorkspace({ base }: { base: string }) {
           <Icon name="bell"/>{notifications.some((entry) => !entry.read_at) && <span/>}</button>
         <button className="icon-btn" aria-label="Help and support" onClick={() => session.role === 'customer' ? navigate('Support') : setMenu(menu === 'help' ? '' : 'help')}><Icon name="alert"/></button>
         <button className="profile connected-profile" aria-label="Profile menu" onClick={() => setMenu(menu === 'profile' ? '' : 'profile')}><Icon name="team"/><strong>{session.name} · {session.role}</strong></button>
-        <button className="btn secondary" onClick={logout}>Sign out</button>
+        <button className="btn secondary" disabled={busy} onClick={signOut}>Sign out</button>
       </div>
-      {menu === 'profile' && <div className="profile-menu"><button onClick={() => navigate('Profile')}>Account settings</button><button onClick={logout}>Logout</button></div>}
+      {menu === 'profile' && <div className="profile-menu"><button onClick={() => navigate('Profile')}>Account settings</button><button disabled={busy} onClick={signOut}>Logout</button></div>}
       {menu === 'quick' && <div className="profile-menu">
         {session.role === 'admin' && <><button onClick={() => { navigate('Repairs'); setIntake(true) }}>New repair</button>
           <button onClick={() => navigate('POS')}>Start sale</button><button onClick={() => navigate('Expenses')}>Record expense</button></>}
@@ -342,7 +389,7 @@ export default function ConnectedWorkspace({ base }: { base: string }) {
         <button onClick={openCopilot}>Ask FixFlow Copilot</button></div>}
     </header>
     {menu === 'search' && <div className="modal-wrap" onMouseDown={() => setMenu('')}><section className="search-modal" role="dialog" aria-label="Search workspace" onMouseDown={(event) => event.stopPropagation()}>
-      <div className="command-input"><Icon name="search"/><input aria-label="Search records" autoFocus value={globalSearch} onChange={(event) => setGlobalSearch(event.target.value)}/>
+      <div className="command-input"><Icon name="search"/><input aria-label="Search records" autoFocus value={globalSearch} onChange={(event) => updateSearch(event.target.value)}/>
         <button className="btn secondary" onClick={() => setMenu('')}>Close search</button></div>
       {searchError && <p role="alert">{searchError}</p>}
       <div className="search-section">{searchResults.map((row) => <button key={row.kind + row.id} onClick={() => {
@@ -381,11 +428,12 @@ export default function ConnectedWorkspace({ base }: { base: string }) {
           {view === 'Stock Adjustments' && <StockAdjustmentsPage branchId={connectedBranch} actorId={session.id}/>}
           {view === 'Purchases' && <PurchasingPage branchId={connectedBranch} actorId={session.id} api={api}/>}
           {view === 'POS' && <POS cart={cart} setCart={setCart} actor={{ id: session.id, branchId: connectedBranch }}/>}
-          {view === 'Sales' && <SalesPage branchId={connectedBranch} actorId={session.id} canRefund/>}
+          {view === 'Sales' && <SalesPage branchId={connectedBranch} actorId={session.id} canRefund itemReturns/>}
           {view === 'Cash Register' && <CashRegisterPage branchId={connectedBranch} cashierId={session.id}/>}
-          {view === 'Expenses' && <ExpensesPage branchId={connectedBranch} actorId={session.id}
+          {view === 'Expenses' && <>{!receiptsEnabled && <p>Expense receipt storage is unavailable.</p>}
+            <ExpensesPage branchId={connectedBranch} actorId={session.id}
             receipts={receiptsEnabled ? expenseReceipts(api) : undefined}
-            correct={(id, input) => api('/api/expenses/' + id + '/correct', input)}/>}
+            correct={(id, input) => api('/api/expenses/' + id + '/correct', input)}/></>}
           {view === 'Audit Log' && <AuditLogPage branchId={connectedBranch} canSeeAll/>}
         </DbProvider>}
       {repairView && <>
@@ -404,26 +452,32 @@ export default function ConnectedWorkspace({ base }: { base: string }) {
       {(session.role === 'customer' || (session.role === 'admin' && intake)) && <form className="card form-grid" onSubmit={(event) =>
         submit(event, async (payload) => {
           const result = await api<{ id: string }>('/api/repairs', payload)
-          openRepair(result.id); setIntake(false); setDeviceId(''); setRevision((current) => current + 1)
+          openRepair(result.id); setIntake(false); setDeviceId(''); setIntakeCustomer(''); setIntakeDevices([])
+          setRevision((current) => current + 1)
         })}>
-        {session.role === 'admin' && <label>Customer<select name="customerId" required><option value="">Choose a customer</option>
+        {session.role === 'admin' && <label>Customer<select name="customerId" required value={intakeCustomer} onChange={(event) => {
+          setIntakeCustomer(event.target.value); setIntakeDevices([]); setDeviceId('')
+        }}><option value="">Choose a customer</option>
           {customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.fullName}</option>)}</select></label>}
-        {devices.length > 0 && <label>Registered device<select name="deviceId" value={deviceId} onChange={(event) => setDeviceId(event.target.value)}>
+        {registeredDevices.length > 0 && <label>Registered device<select name="deviceId" value={deviceId} onChange={(event) => setDeviceId(event.target.value)}>
           <option value="">Enter a new device</option>
-          {devices.map((device) => <option key={device.id} value={device.id}>{device.brand} {device.model}</option>)}
+          {registeredDevices.map((device) => <option key={device.id} value={device.id}>{device.brand} {device.model}</option>)}
         </select></label>}
         {!deviceId && <><label>Device category<select name="category">{categories.map((category) => <option key={category}>{category}</option>)}</select></label>
         <label>Brand<input name="brand" required maxLength={80} /></label>
         <label>Model<input name="model" required maxLength={100} /></label></>}
         <label>Reported fault<textarea name="complaint" required maxLength={2000} /></label>
+        <RepairPriority />
         <button className="btn primary" disabled={busy}>Submit repair</button>
-        {session.role === 'admin' && <button type="button" className="btn secondary" onClick={() => setIntake(false)}>Cancel intake</button>}
+        {session.role === 'admin' && <button type="button" className="btn secondary" onClick={() => {
+          setIntake(false); setIntakeCustomer(''); setIntakeDevices([]); setDeviceId('')
+        }}>Cancel intake</button>}
       </form>}
       <div className="detail-grid"><section className="card">
         <h2>Repair requests</h2>
         <label>Search repairs<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
         <label>Repair status<select value={stageFilter} onChange={(event) => setStageFilter(event.target.value)}>
-          <option value="">All statuses</option>{statusOptions.map((stage) => <option key={stage}>{stage}</option>)}
+          <option value="">All statuses</option>{connectedRepairStatuses.map((stage) => <option key={stage} value={stage}>{stage.replaceAll('_', ' ')}</option>)}
         </select></label>
         {job && <button className="btn secondary" onClick={() => {
           setSelected(''); setDiagnosis(undefined); setEditRepair(false)
@@ -433,14 +487,15 @@ export default function ConnectedWorkspace({ base }: { base: string }) {
         {visibleRepairs.map((repair) => <button key={repair.id} className="btn secondary" onClick={() => {
           setSelected(repair.id); setHistory([]); setMessages([]); setChecks([]); setReviews([]); setSuggestions([]); setDiagnosis(undefined); setError(''); setEditRepair(false)
           if (view === 'Repairs') writeHash(buildHash(session.role, view, repair.id), true)
-        }}>{repair.brand} {repair.model} · {repair.status}</button>)}
+        }}>{repair.brand} {repair.model} · {repair.status.replaceAll('_', ' ')}</button>)}
         {session.role === 'customer' && notices}
       </section>
       {job && <section className="card">
-        <h2>{job.brand} {job.model}</h2><p>{job.complaint}</p><p>Repair ID {job.id}</p>
+        <h2>{job.brand} {job.model}</h2><p>{job.complaint}</p><p>Repair ID {job.id}</p><p>Priority <strong>{job.priority}</strong></p>
         {job.technician && <p>Assigned technician <strong>{job.technician}</strong></p>}
+        {job.assignment_reason && <p>{job.assignment_reason}</p>}
         {job.expected_at && !closed && <p>Expected completion <strong>{new Date(job.expected_at).toLocaleString()}</strong>
-          {Date.parse(job.expected_at) < Date.now() && <span className="danger-text"> · Overdue</span>}</p>}
+          {Date.parse(job.expected_at) < now && <span className="danger-text"> · Overdue</span>}</p>}
         <div className="form-actions">
           {!closed && (session.role !== 'customer' || job.status === 'received') && <button className="btn secondary" onClick={() => setEditRepair(!editRepair)}>{editRepair ? 'Cancel edit' : 'Edit repair'}</button>}
           <button className="btn secondary" onClick={() => window.print()}>Print job sheet</button>
@@ -459,10 +514,13 @@ export default function ConnectedWorkspace({ base }: { base: string }) {
         {editRepair && <form className="form-grid" onSubmit={(event) => submit(event, async (fields) => {
           await api(`/api/repairs/${job.id}/details`, fields); setEditRepair(false); setRevision((value) => value + 1)
         })}><label>Reported fault<textarea name="complaint" defaultValue={job.complaint} required maxLength={2000}/></label>
+          <RepairPriority value={job.priority} />
           <button className="btn primary" disabled={busy}>Save repair</button></form>}
-        <ol>{history.map((entry, index) => <li key={index}>{entry.status} · {new Date(entry.created_at).toLocaleString()}</li>)}</ol>
-        {session.role !== 'customer' && next && <button disabled={busy} className="btn primary" onClick={() =>
-          void run(async () => { await api(`/api/repairs/${job.id}/history`, { status: next }); setRevision(revision + 1) })}>Move to {next}</button>}
+        <ol>{history.map((entry, index) => <li key={index}>{entry.status.replaceAll('_', ' ')} · {new Date(entry.created_at).toLocaleString()}</li>)}</ol>
+        {session.role !== 'customer' && nextStages.map((status, index) => <button key={status} disabled={busy}
+          className={index === 0 ? 'btn primary' : 'btn secondary'} onClick={() => void run(async () => {
+            await api(`/api/repairs/${job.id}/history`, { status }); setRevision((current) => current + 1)
+          })}>Move to {status.replaceAll('_', ' ')}</button>)}
         {(checks.length > 0 || job.status === 'testing') && <section><h3>Quality checks</h3>
           {checks.map((check) => <p key={check.id}>{check.passed ? 'Passed' : 'Failed'} · {check.notes}</p>)}
           {session.role !== 'customer' && job.status === 'testing' && <form onSubmit={(event) => submit(event, async (payload) => {
@@ -516,6 +574,7 @@ export default function ConnectedWorkspace({ base }: { base: string }) {
             <button className="btn secondary" disabled={busy}>Save diagnosis review</button>
           </form>}
         </section>}
+        <RepairPhotos key={job.id} api={api} repairId={job.id} enabled={photosEnabled} closed={Boolean(closed)} />
         <section id="repair-support"><h3>Support messages</h3>
           {messages.length === 0 && <p>No messages yet.</p>}
           {messages.map((message) => <p key={message.id}><strong>{message.display_name}</strong> · {new Date(message.created_at).toLocaleString()}

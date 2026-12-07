@@ -2,9 +2,12 @@ import { computeDocument } from '../../frontend/connected/src/domain/calculation
 import { hashPassword } from '../../server/authentication/jwt-and-passwords.mjs'
 import { demoPassword } from '../../server/demo-environment.mjs'
 import { addExpense } from '../../server/services/finance.mjs'
-import { audit, expenseCategories, methods, moveStock } from '../../server/services/operations-store.mjs'
+import { audit, expenseCategories, fail, methods, moveStock } from '../../server/services/operations-store.mjs'
 import { createPurchase, updatePurchase } from '../../server/services/purchasing.mjs'
 import { saveQuote } from '../../server/services/repair-documents.mjs'
+import { issueRepairInvoice } from '../../server/services/commerce.mjs'
+import { advanceRepair } from '../../server/services/repair-progress.mjs'
+import { importCatalog } from '../../server/services/catalog.mjs'
 import { checkout, refund } from '../../server/services/retail.mjs'
 import { id, insert, scenario, seedRepair } from './demo-fixtures.mjs'
 
@@ -62,6 +65,55 @@ const admin = id(1, 0)
 const stockCount = 26
 const day = 86_400_000
 const date = (at) => at.toISOString().slice(0, 10)
+
+export function writeCatalogExamples(db) {
+  return importCatalog(db, admin, {
+    filename: 'synthetic-fixflow-counter-products.csv', strategy: 'skip',
+    rows: [
+      { sku: 'DEMO-CBL-LIGHTNING', name: 'USB-A to Lightning Charging Cable 1 m', category: 'Cables',
+        barcode: '2900000001015', priceCents: 195000, costCents: 110000, stockOnHand: 12, minStock: 4, warrantyMonths: 3 },
+      { sku: 'DEMO-SRV-RAM-INSTALL', name: 'RAM Installation and Memory Test', category: 'Services',
+        priceCents: 240000, costCents: 0, stockOnHand: 0, minStock: 0, isService: true },
+    ],
+  }, id(40, 0))
+}
+
+export async function writeWorkflowExamples(db) {
+  const owner = id(3, 0)
+  const [[device]] = await db.execute("SELECT id FROM repair_devices WHERE customer_id=? AND category='laptop' ORDER BY id LIMIT 1", [owner])
+  const flows = [
+    { complaint: 'Demo: charging circuit assessment complete. Customer approval is pending.',
+      priority: 'high', finish: ['waiting_for_approval'] },
+    { complaint: 'Demo: the display assembly is damaged and a compatible replacement is on order.',
+      priority: 'normal', finish: ['waiting_for_parts'] },
+    { complaint: 'Demo: the laptop now powers on and has passed the final bench checks.',
+      priority: 'urgent', finish: ['repairing', 'testing'] },
+  ]
+  for (const [index, flow] of flows.entries()) {
+    const repair = id(5, 100 + index)
+    const actor = { id: admin, role: 'admin' }
+    const move = (status) => advanceRepair(db, { repair, status, actor, ownership: '1=1', values: [], error: fail })
+    await db.execute('INSERT INTO repair_jobs (id,device_id,complaint,priority) VALUES (?,?,?,?)',
+      [repair, device.id, flow.complaint, flow.priority])
+    await db.execute("INSERT INTO repair_events (repair_id,actor_id,status) VALUES (?,?,'received')", [repair, admin])
+    await move('diagnosing')
+    for (const status of flow.finish) await move(status)
+    if (index === 0) {
+      const quote = await saveQuote(db, admin, { repair, labour: 490000, lines: [] }, { id: id(33, 70) })
+      await db.execute("UPDATE operation_quotes SET status='sent' WHERE id=?", [quote])
+      await db.execute('INSERT INTO customer_notifications (recipient_id,repair_id,message) VALUES (?,?,?)',
+        [owner, repair, 'Your repair quotation is ready for review.'])
+    }
+    if (index === 2) {
+      await db.execute("INSERT INTO repair_checks (repair_id,actor_id,passed,notes) VALUES (?,?,TRUE,'Demo: repeat start-up and charge tests passed.')",
+        [repair, admin])
+      await move('completed')
+      await move('ready_for_collection')
+      await issueRepairInvoice(db, { repairId: repair, actor: admin, labour: 590000, discount: 0 }, fail)
+    }
+    await audit(db, admin, 'create', 'repair', repair)
+  }
+}
 
 function workTime(now, age) {
   const today = Date.parse(date(now))

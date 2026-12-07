@@ -39,7 +39,7 @@ const nextEvidence = {
   'Stock Forecast': rows + ' > 20',
   'Customer Messages': hasText('Demo only') + ' || document.querySelectorAll("main .card .border-b").length > 10',
   Notifications: 'document.querySelectorAll("main .card").length > 20',
-  'Customer Portal': hasText('Latest Repair') + ' && ' + hasText('INV-') + ' && ' + hasText('Repair History'),
+  'Customer Portal': body + "?.toLowerCase().includes('latest repair') && " + hasText('INV-') + ' && ' + hasText('Repair History'),
   'Financial Reports': hasText('Reports Center'),
   'Sales Reports': hasText('Reports Center'),
   'Profit & Loss': hasText('Profit'),
@@ -108,6 +108,16 @@ export async function verifyDemoVisibility({ run, send, has, until, button, inpu
     ? ['Dashboard', 'POS', 'Products', 'Customer Portal', 'Quotations', 'AI Business Assistant']
     : ['Dashboard', 'POS', 'Inventory', 'Team', 'Purchases', 'Warranty'])
   if (next) {
+    await navigate('Barcode / QR')
+    await button('Generate Barcode')
+    await until(() => run(`document.querySelectorAll('[aria-label^="EAN-13 "] [aria-hidden] span').length === 95`), '95-module EAN-13 barcode')
+    await run('window.print = () => { window.demoBarcodePrint = true }')
+    await button('Print Barcode')
+    assert.equal(await run('window.demoBarcodePrint'), true)
+    evidence.push('admin EAN-13 barcode and print action')
+    await button('Repair QR')
+    await has('Public QR tracking is disabled in this local demo.')
+    evidence.push('admin QR unavailable state')
     await run('setTimeout(() => location.reload(), 0); true')
     await has('Demo workspace')
     await verifyPages('admin after refresh', [])

@@ -409,11 +409,13 @@ export interface SaleItem {
   lineTotal: MinorUnits
   /** Services sold without a stock movement. Older stock-tracked lines omit this. */
   isService?: boolean
+  returnedQuantity?: number
 }
 
 export interface Sale {
   id: ID
   receiptNumber: string
+  invoiceNumber?: string
   branchId: ID
   customerId: ID | ''
   /** '' means walk-in. */

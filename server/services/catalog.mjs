@@ -55,6 +55,30 @@ const movementDto = (row) => ({
   reason: row.reason, refId: row.source_id ?? row.repair_id ?? '', actorId: row.actor_id, at: row.created_at,
 })
 
+export async function importCatalog(connection, actor, { rows, strategy, filename }, batchId = id()) {
+  strategy = choice(strategy, ['skip', 'update'], 'duplicate policy')
+  filename = string(filename, 150, 'the filename')
+  if (!Array.isArray(rows) || !rows.length || rows.length > 200) throw fail(400, 'Import 1 to 200 rows at a time.')
+  const records = []
+  let skipped = 0
+  for (const raw of rows) {
+    if (!raw || typeof raw !== 'object') throw fail(400, 'Check the imported products.')
+    const sku = string(raw.sku, 48, 'the SKU')
+    const [[existing]] = await connection.execute('SELECT id FROM inventory_parts WHERE sku=? FOR UPDATE', [sku])
+    if (existing && strategy === 'skip') { skipped++; continue }
+    if (records.some((record) => record.after.sku.toLowerCase() === sku.toLowerCase())) throw fail(400, 'The import contains duplicate SKU ' + sku + '.')
+    const before = existing ? await getProduct(connection, existing.id, true) : null
+    if (before?.archived) throw fail(409, 'Restore the archived SKU before importing it.')
+    const after = await saveProduct(connection, actor, raw, before, { importId: batchId, reason: 'CSV import' })
+    const [[last]] = await connection.execute('SELECT MAX(id) AS id FROM inventory_movements WHERE part_id=?', [after.id])
+    records.push({ before, after, movementId: last.id })
+  }
+  await connection.execute('INSERT INTO operation_imports (id,actor_id,filename,records) VALUES (?,?,?,?)',
+    [batchId, actor, filename, JSON.stringify(records)])
+  return { batchId, created: records.filter((record) => !record.before).length,
+    updated: records.filter((record) => record.before).length, skipped }
+}
+
 export async function catalog({ db, user, path, search, method, readBody, send }) {
   if (path === '/api/catalog' && method === 'GET') {
     if (user.role === 'customer') throw fail(403, 'Staff account required.')
@@ -116,30 +140,7 @@ export async function catalog({ db, user, path, search, method, readBody, send }
   }
   if (path === '/api/catalog-imports' && method === 'POST') {
     const input = await readBody()
-    const strategy = choice(input.strategy, ['skip', 'update'], 'duplicate policy')
-    const filename = string(input.filename, 150, 'the filename')
-    if (!Array.isArray(input.rows) || !input.rows.length || input.rows.length > 200) throw fail(400, 'Import 1 to 200 rows at a time.')
-    const batchId = id()
-    const result = await transaction(db, async (connection) => {
-      const records = []
-      let skipped = 0
-      for (const raw of input.rows) {
-        if (!raw || typeof raw !== 'object') throw fail(400, 'Check the imported products.')
-        const sku = string(raw.sku, 48, 'the SKU')
-        const [[existing]] = await connection.execute('SELECT id FROM inventory_parts WHERE sku=? FOR UPDATE', [sku])
-        if (existing && strategy === 'skip') { skipped++; continue }
-        if (records.some((record) => record.after.sku.toLowerCase() === sku.toLowerCase())) throw fail(400, 'The import contains duplicate SKU ' + sku + '.')
-        const before = existing ? await getProduct(connection, existing.id, true) : null
-        if (before?.archived) throw fail(409, 'Restore the archived SKU before importing it.')
-        const after = await saveProduct(connection, user.id, raw, before, { importId: batchId, reason: 'CSV import' })
-        const [[last]] = await connection.execute('SELECT MAX(id) AS id FROM inventory_movements WHERE part_id=?', [after.id])
-        records.push({ before, after, movementId: last.id })
-      }
-      await connection.execute('INSERT INTO operation_imports (id,actor_id,filename,records) VALUES (?,?,?,?)',
-        [batchId, user.id, filename, JSON.stringify(records)])
-      return { batchId, created: records.filter((record) => !record.before).length,
-        updated: records.filter((record) => record.before).length, skipped }
-    })
+    const result = await transaction(db, (connection) => importCatalog(connection, user.id, input))
     send(201, result)
     return true
   }
