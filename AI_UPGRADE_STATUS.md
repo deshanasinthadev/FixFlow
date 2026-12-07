@@ -1,5 +1,7 @@
 # Copilot upgrade status
 
+> Earlier project notes. [Current AI implementation guide](AI_IMPLEMENTATION_GUIDE.md).
+
 Copilot is implemented in the connected workspace. The original local browser workflow remains available when the connected API origin is unset.
 
 | Capability | Status |

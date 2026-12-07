@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
-import { connect, migrate } from './database.mjs'
+import { connect, migrate } from './config/mysql-connection.mjs'
 import { demoEmail, demoMarker, demoPassword, requireDemoEnvironment, requireSeededDemo } from './demo-environment.mjs'
-import { columns, prepareDemo, writeDemo } from './demo-fixtures.mjs'
-import { verifyPassword } from './auth.mjs'
-import { operationTables } from './operations-store.mjs'
-import { writeDemoOperations } from './demo-operations.mjs'
+import { columns, prepareDemo, writeDemo } from '../database/demo-data/demo-fixtures.mjs'
+import { verifyPassword } from './authentication/jwt-and-passwords.mjs'
+import { operationTables } from './services/operations-store.mjs'
+import { writeDemoOperations } from '../database/demo-data/demo-operations.mjs'
 
 const env = process.env
 const [command, confirmation, ...extra] = process.argv.slice(2)
@@ -18,6 +18,7 @@ if (!['seed', 'reset', 'check'].includes(command) || extra.length ||
 const coreTables = Object.keys(columns)
 const tables = [...coreTables, ...operationTables]
 const markerTable = 'fixflow_demo_state'
+const receiptTable = 'operation_expense_receipts'
 const db = connect(env)
 const connection = await db.getConnection()
 const lock = 'fixflow-demo:' + env.MYSQL_DATABASE
@@ -86,7 +87,7 @@ try {
     if (!acquired) throw new Error('Stop the connected demo API and any other demo seed process before writing fixtures.')
     const [schema] = await connection.query('SHOW FULL TABLES')
     const existing = schema.map((entry) => Object.values(entry))
-    if (existing.some(([name, type]) => type !== 'BASE TABLE' || ![...tables, markerTable].includes(name))) {
+    if (existing.some(([name, type]) => type !== 'BASE TABLE' || ![...tables, markerTable, receiptTable].includes(name))) {
       throw new Error('The demo schema contains unrelated objects. Use a new empty dedicated schema.')
     }
     const marked = existing.some(([name]) => name === markerTable)
@@ -105,6 +106,7 @@ try {
     const [[state]] = await connection.query('SELECT * FROM ' + markerTable + ' WHERE id=1')
     if (state?.marker !== demoMarker || (reset && !state.seeded_at)) throw new Error('Demo ownership could not be verified.')
     await migrate(connection)
+    if (reset && await count(receiptTable)) throw new Error('This demo has stored receipts. Existing files and records were preserved.')
     if (!Object.hasOwn(state, 'business_seeded_at')) await connection.query('ALTER TABLE fixflow_demo_state ADD COLUMN business_seeded_at DATETIME(3)')
     if (!reset && state.seeded_at && state.business_seeded_at) {
       console.log('The demo schema is already seeded. Existing records were preserved.')

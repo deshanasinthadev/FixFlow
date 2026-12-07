@@ -1,6 +1,9 @@
 /** Trigger a browser download for generated text (CSV exports, error reports). */
 export function downloadText(filename: string, text: string, mime = 'text/csv;charset=utf-8') {
-  const blob = new Blob([text], { type: mime })
+  downloadBlob(filename, new Blob([text], { type: mime }))
+}
+
+export function downloadBlob(filename: string, blob: Blob) {
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
   anchor.href = url

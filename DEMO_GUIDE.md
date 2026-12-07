@@ -22,10 +22,10 @@ $demoData = Join-Path (Get-Location) 'server/.demo-runtime/mysql'
 & $demoMysql --no-defaults "--datadir=$demoData" --bind-address=127.0.0.1 --port=13316 --mysqlx=OFF '--default-time-zone=+00:00' --console
 ```
 
-**2. Python ML**. The seeded artifact is `ml/artifacts/demo-model.json`. Use `python` if it resolves to Python 3.10 or later. The full path below bypasses the Microsoft Store alias on this workstation.
+**2. Python ML**. The seeded artifact is `ai/artifacts/demo-model.json`. Use `python` if it resolves to Python 3.10 or later. The full path below bypasses the Microsoft Store alias on this workstation.
 
 ```powershell
-& 'C:/Users/Bishop/AppData/Local/Programs/Python/Python313/python.exe' -B -u ml/service.py ml/artifacts/demo-model.json
+& 'C:/Users/Bishop/AppData/Local/Programs/Python/Python313/python.exe' -B -u ai/prediction_api.py ai/artifacts/demo-model.json
 ```
 
 **3. Node.js API**. The prepared local configuration is `server/.env.demo`.
@@ -147,19 +147,19 @@ $env:FIXFLOW_TEST_MYSQL_DATABASE='fixflow_test_demo'
 Push-Location server
 node --env-file=.env.demo --test
 Pop-Location
-& 'C:/Users/Bishop/AppData/Local/Programs/Python/Python313/python.exe' -B -m unittest discover -s ml
+& 'C:/Users/Bishop/AppData/Local/Programs/Python/Python313/python.exe' -B -m unittest discover -s ai
 npm.cmd --prefix 'FixFlow UI Design' run typecheck
 npm.cmd --prefix 'FixFlow UI Design' test
 $env:VITE_FIXFLOW_API = 'http://127.0.0.1:4190'
 npm.cmd --prefix 'FixFlow UI Design' run build
 ```
 
-The MySQL integration test requires a separately created `fixflow_test_demo` schema and privileges on that schema. On this workstation it is available. To run the browser workflow, use a fresh seeded `fixflow_demo_rehearsal` database, start its API and Vite on separate ports with matching origins, then run from `FixFlow UI Design`:
+The MySQL integration test requires a separately created `fixflow_test_demo` schema and privileges on that schema. On this workstation it is available. To run the browser workflow, use a fresh seeded `fixflow_demo_rehearsal` database, start its API and Vite on separate ports with matching origins, then run from the repository root.
 
 ```powershell
 $env:FIXFLOW_DEMO_BROWSER_TEST = 'isolated'
-node scripts/browser-smoke.mjs http://127.0.0.1:4178/ --demo
-node scripts/browser-smoke.mjs http://127.0.0.1:4178/ --audit-operations
+node tests/browser/browser-smoke.mjs http://127.0.0.1:4178/ --demo
+node tests/browser/browser-smoke.mjs http://127.0.0.1:4178/ --audit-operations
 ```
 
 | Symptom | Check |

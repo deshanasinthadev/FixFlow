@@ -1,4 +1,4 @@
-import type { Permission } from '../domain/permissions'
+import type { Permission } from './permissions'
 
 /**
  * Which permission a page requires (§5, §10).

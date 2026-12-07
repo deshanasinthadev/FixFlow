@@ -1,5 +1,7 @@
 # FixFlow final system audit
 
+> Earlier project notes. [Current regression test report](REGRESSION_TEST_REPORT.md).
+
 The existing React/Vite application runs as a browser-local repair workspace. Dexie stores data in IndexedDB under `fixflow.demo.v1`. Firebase Auth, Firestore, Storage and the Firebase service modules are present in source, while the application entry point uses Dexie and demo sign-in. The current build is suitable for isolated demonstrations with sample data. **Production deployment with customer or financial records is blocked.**
 
 ## Feature inventory
@@ -72,11 +74,11 @@ corepack.cmd pnpm@10.34.3 run build
 corepack.cmd pnpm@10.34.3 run preview --host 127.0.0.1 --port 4179 --strictPort
 ```
 
-In a second PowerShell session from the application directory, run `node scripts/browser-smoke.mjs`. The smoke script requires Chrome. Set `FIXFLOW_CHROME_PATH` if Chrome is installed at a different path. For development, run `corepack.cmd pnpm@10.34.3 run dev --host 127.0.0.1`. The browser-local workspace needs no environment credentials. Firebase and AI integration work should use separate test services and server-held credentials.
+In a second PowerShell session from the repository root, run `node tests/browser/browser-smoke.mjs`. The smoke script requires Chrome. Set `FIXFLOW_CHROME_PATH` if Chrome is installed at a different path. For development, run `corepack.cmd pnpm@10.34.3 run dev --host 127.0.0.1`. The browser-local workspace needs no environment credentials. Firebase and AI integration work should use separate test services and server-held credentials.
 
 ## Files modified
 
-- Application and browser QA: `src/App.tsx`, `src/index.css`, `src/app/routes.ts`, `src/app/routes.test.ts`, `scripts/browser-smoke.mjs`.
+- Application and browser QA: `src/App.tsx`, `src/index.css`, `src/app/routes.ts`, `src/app/routes.test.ts`, `tests/browser/browser-smoke.mjs`.
 - Storage and POS: `src/db/dexie.ts`, `src/db/dexie.test.ts`, `src/db/pos.test.ts`, `src/db/seed.ts`, `src/domain/types.ts`, `src/modules/pos/SalesPage.tsx`.
 - Billing and reporting: `src/modules/billing/BillingPage.tsx`, `src/modules/estimates/EstimatesPage.tsx`, `src/modules/dashboard/figures.ts`, `src/modules/dashboard/figures.test.ts`, `src/modules/finance/ReportsPage.tsx`.
 - Setup and dependencies: `.env.example`, `package.json`, `pnpm-lock.yaml`, `package-lock.json`, `vite.config.ts`.

@@ -1,5 +1,7 @@
 # Functional testing
 
+> Earlier project notes. [Current regression test report](REGRESSION_TEST_REPORT.md).
+
 Run the commands in [Installation guide](INSTALLATION_GUIDE.md). Final execution results are recorded below. Fixture-based tests establish behavior of the tested code with controlled inputs.
 
 | Check | Status | Scope |

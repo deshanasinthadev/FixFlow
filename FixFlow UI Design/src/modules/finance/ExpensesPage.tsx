@@ -42,10 +42,11 @@ const todayIso = () => new Date().toISOString().slice(0, 10)
  * one is added against it, so the books still show what was recorded and then
  * withdrawn.
  */
-export function ExpensesPage({ branchId, actorId, correct }: {
+export function ExpensesPage({ branchId, actorId, correct, receipts }: {
   branchId: string
   actorId: string
   correct?: (id: string, value: ExpenseInput & { reason: string }) => Promise<unknown>
+  receipts?: { upload: (id: string, file: File) => Promise<void>; download: (path: string) => Promise<void> }
 }) {
   const { db, bump } = useDb()
   const [busy, setBusy] = useState(false)
@@ -141,6 +142,23 @@ export function ExpensesPage({ branchId, actorId, correct }: {
       bump()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'That could not be reversed.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const receiptAction = async (operation: () => Promise<void>, confirmation?: string) => {
+    setBusy(true)
+    setError('')
+    setDone('')
+    try {
+      await operation()
+      if (confirmation) {
+        setDone(confirmation)
+        bump()
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not open the receipt.')
     } finally {
       setBusy(false)
     }
@@ -285,6 +303,17 @@ export function ExpensesPage({ branchId, actorId, correct }: {
                       <button className="btn secondary" disabled={busy} onClick={() => reverse(expense.id)}>Reverse</button>
                     </>}
                     {expense.reversed && <span>Reversed</span>}
+                    {receipts && (expense.attachmentUrl
+                      ? <button className="btn secondary" disabled={busy}
+                        onClick={() => void receiptAction(() => receipts.download(expense.attachmentUrl))}>Download receipt</button>
+                      : expense.amount > 0 && <label>
+                        Attach receipt
+                        <input type="file" accept="application/pdf,image/png,image/jpeg" disabled={busy} onChange={(event) => {
+                          const selected = event.currentTarget.files?.item(0)
+                          event.currentTarget.value = ''
+                          if (selected) void receiptAction(() => receipts.upload(expense.id, selected), 'Receipt attached.')
+                        }}/>
+                      </label>)}
                   </td>
                 </tr>
               ))}

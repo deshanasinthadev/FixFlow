@@ -7,6 +7,7 @@ import { POS } from '../App'
 import { ProductsPage } from '../modules/products/ProductsPage'
 import { StockAdjustmentsPage } from '../modules/inventory/StockAdjustmentsPage'
 import { ExpensesPage } from '../modules/finance/ExpensesPage'
+import { expenseReceipts } from './expenseReceipts'
 import { PurchasingPage } from '../modules/purchasing/PurchasingPage'
 import { SalesPage } from '../modules/pos/SalesPage'
 import { CashRegisterPage } from '../modules/pos/CashRegisterPage'
@@ -67,6 +68,7 @@ export default function ConnectedWorkspace({ base }: { base: string }) {
   })
   const [register, setRegister] = useState(false)
   const [demoMode, setDemoMode] = useState(false)
+  const [receiptsEnabled, setReceiptsEnabled] = useState(false)
   const [devices, setDevices] = useState<Device[]>([])
   const [deviceId, setDeviceId] = useState('')
   const [availability, setAvailability] = useState<Availability | null>()
@@ -107,7 +109,11 @@ export default function ConnectedWorkspace({ base }: { base: string }) {
     const controller = new AbortController()
     void fetch(new URL('/api/health', base), { signal: controller.signal })
       .then((response) => response.ok ? response.json() : null)
-      .then((health) => { if (!controller.signal.aborted) setDemoMode(health?.demoMode === true) })
+      .then((health) => {
+        if (controller.signal.aborted) return
+        setDemoMode(health?.demoMode === true)
+        setReceiptsEnabled(health?.expenseReceipts === true)
+      })
       .catch(() => {})
     return () => controller.abort()
   }, [base])
@@ -378,6 +384,7 @@ export default function ConnectedWorkspace({ base }: { base: string }) {
           {view === 'Sales' && <SalesPage branchId={connectedBranch} actorId={session.id} canRefund/>}
           {view === 'Cash Register' && <CashRegisterPage branchId={connectedBranch} cashierId={session.id}/>}
           {view === 'Expenses' && <ExpensesPage branchId={connectedBranch} actorId={session.id}
+            receipts={receiptsEnabled ? expenseReceipts(api) : undefined}
             correct={(id, input) => api('/api/expenses/' + id + '/correct', input)}/>}
           {view === 'Audit Log' && <AuditLogPage branchId={connectedBranch} canSeeAll/>}
         </DbProvider>}

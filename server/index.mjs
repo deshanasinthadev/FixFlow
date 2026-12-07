@@ -1,20 +1,22 @@
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
-import { issueToken, verifyToken, hashPassword, verifyPassword } from './auth.mjs'
-import { connect, migrate, transaction } from './database.mjs'
-import { rankedTechnicians } from './technician-allocation.mjs'
-import { commerce } from './commerce.mjs'
-import { handleCopilot } from './copilot.mjs'
-import { createRepair, validateIntake } from './repair-intake.mjs'
-import { advanceRepair, terminalRepairs } from './repair-progress.mjs'
-import { configureCopilotProvider } from './copilot-provider.mjs'
+import { issueToken, verifyToken, hashPassword, verifyPassword } from './authentication/jwt-and-passwords.mjs'
+import { connect, migrate, transaction } from './config/mysql-connection.mjs'
+import { rankedTechnicians } from './services/technician-allocation.mjs'
+import { commerce } from './services/commerce.mjs'
+import { handleCopilot } from './services/copilot.mjs'
+import { createRepair, validateIntake } from './services/repair-intake.mjs'
+import { advanceRepair, terminalRepairs } from './services/repair-progress.mjs'
+import { configureCopilotProvider } from './services/copilot-provider.mjs'
 import { demoEmail, demoPassword, isDemoDatabase, requireDemoEnvironment, requireSeededDemo } from './demo-environment.mjs'
-import { catalog } from './catalog.mjs'
-import { directory } from './customers.mjs'
-import { finance } from './finance.mjs'
-import { purchasing } from './purchasing.mjs'
-import { repairDocuments } from './repair-documents.mjs'
-import { retail } from './retail.mjs'
+import { catalog } from './services/catalog.mjs'
+import { directory } from './services/customers.mjs'
+import { finance } from './services/finance.mjs'
+import { purchasing } from './services/purchasing.mjs'
+import { repairDocuments } from './services/repair-documents.mjs'
+import { retail } from './services/retail.mjs'
+import { configureCloudStorage } from './config/cloud-storage.mjs'
+import { expenseReceipts, maxReceiptBody } from './services/expense-receipts.mjs'
 
 const env = process.env
 for (const key of ['MYSQL_HOST', 'MYSQL_USER', 'MYSQL_DATABASE', 'FRONTEND_ORIGIN']) {
@@ -25,6 +27,7 @@ const demoMode = env.FIXFLOW_DEMO_MODE === '1'
 if (demoMode) requireDemoEnvironment(env)
 if (!demoMode && isDemoDatabase(env)) throw new Error('Start the demo database in Demo Mode.')
 const db = connect(env)
+const receiptStorage = configureCloudStorage(env.FIXFLOW_STORAGE_BUCKET)
 const mlOrigin = env.ML_ORIGIN ? new URL(env.ML_ORIGIN) : null
 const copilotProvider = configureCopilotProvider(demoMode ? {} : env)
 if (mlOrigin && (mlOrigin.protocol !== 'http:' || mlOrigin.hostname !== '127.0.0.1')) {
@@ -96,6 +99,7 @@ function limitAuth(request) {
 }
 
 function scope(user) {
+  // Customers see their own devices. Technicians see jobs assigned to their account.
   if (user.role === 'admin') return ['1=1', []]
   if (user.role === 'technician') return ['j.technician_id = ?', [user.id]]
   return ['d.customer_id = ?', [user.id]]
@@ -106,7 +110,7 @@ async function route(request, url, send) {
   const pathname = url.pathname
   if (pathname === '/api/health' && method === 'GET') {
     await db.query('SELECT 1')
-    return send(200, { status: 'ready', ...(demoMode && { demoMode: true }) })
+    return send(200, { status: 'ready', ...(demoMode && { demoMode: true }), ...(receiptStorage && { expenseReceipts: true }) })
   }
   if (method === 'POST' && ['/api/register', '/api/login'].includes(pathname)) {
     limitAuth(request)
@@ -146,8 +150,8 @@ async function route(request, url, send) {
   if (await handleCopilot({ db, user, url, method, readBody: () => body(request), field, error, send, ownership, values, mlOrigin, copilotProvider })) return
   const context = { db, user, path: pathname, search: url.searchParams, method,
     readBody: () => body(request, pathname === '/api/catalog-imports' ? 96_000 : 8192),
-    field, error, send, ownership, scopeValues: values }
-  for (const handle of [commerce, catalog, directory, finance, purchasing, retail, repairDocuments]) {
+    readReceiptBody: () => body(request, maxReceiptBody), receiptStorage, field, error, send, ownership, scopeValues: values }
+  for (const handle of [commerce, catalog, directory, expenseReceipts, finance, purchasing, retail, repairDocuments]) {
     if (await handle(context)) return
   }
   if (pathname === '/api/repairs' && method === 'GET') {

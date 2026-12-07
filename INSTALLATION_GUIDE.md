@@ -1,5 +1,7 @@
 # Installation and user guide
 
+> Earlier project notes. [Current startup guide](STARTUP_GUIDE.md).
+
 ## Local workspace
 
 Use Node 24 on Windows and run the following from the app directory. Leave `VITE_FIXFLOW_API` unset for sample-data workflows.
@@ -38,10 +40,10 @@ Run `npm.cmd test` in `server` for unit tests. To enable the HTTP/MySQL workflow
 From the repository root using Python 3.10 or later:
 
 ```powershell
-New-Item -ItemType Directory -Force ml/artifacts | Out-Null
-python ml/model.py ml/data/labeled-repairs.csv ml/artifacts/model.json --source "Authorized repair records" --currency LKR
-python ml/service.py ml/artifacts/model.json
-python -B -m unittest discover -s ml
+New-Item -ItemType Directory -Force ai/artifacts | Out-Null
+python ai/repair_prediction_model.py ai/data/labeled-repairs.csv ai/artifacts/model.json --source "Authorized repair records" --currency LKR
+python ai/prediction_api.py ai/artifacts/model.json
+python -B -m unittest discover -s ai
 ```
 
 Set `ML_ORIGIN=http://127.0.0.1:4191` in the Node environment and restart the API. No dataset or credentials are included.

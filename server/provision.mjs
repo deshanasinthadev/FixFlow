@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { hashPassword } from './auth.mjs'
-import { connect, migrate } from './database.mjs'
+import { hashPassword } from './authentication/jwt-and-passwords.mjs'
+import { connect, migrate } from './config/mysql-connection.mjs'
 
 const { FIXFLOW_STAFF_EMAIL: email, FIXFLOW_STAFF_NAME: name, FIXFLOW_STAFF_PASSWORD: password,
   FIXFLOW_STAFF_ROLE: role } = process.env

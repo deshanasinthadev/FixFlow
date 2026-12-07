@@ -12,7 +12,7 @@ flowchart LR
   Transactions --> DB
 ```
 
-`server/copilot-language.mjs` detects supported phrases and collects device information. `server/copilot.mjs` routes the turn after the authenticated role and record scope are known. It uses parameterized, predefined queries and passes only category, brand, model and symptoms to Python. The React component renders structured content and sends confirmations. Existing local diagnosis and staff support chat remain separate workflows.
+`server/services/copilot-language.mjs` detects supported phrases and collects device information. `server/services/copilot.mjs` routes the turn after the authenticated role and record scope are known. It uses parameterized, predefined queries and passes only category, brand, model and symptoms to Python. The React component renders structured content and sends confirmations. Existing local diagnosis and staff support chat remain separate workflows.
 
 | Endpoint | Purpose |
 |---|---|

@@ -1,13 +1,15 @@
 # Proposal compliance matrix
 
+> Earlier project notes. [Current technology compliance report](TECHNOLOGY_COMPLIANCE_REPORT.md).
+
 Reference reviewed: `Proposal Presentation.pptx` from Downloads. Its title, CINEC Campus degree program and SE2204 module match the brief. The requested filename with the parenthetical suffix was not found.
 
 | Slides | Requirement | Existing implementation and gap | Implementation checklist | Verification status |
 |---|---|---|---|---|
 | 3–4, 7, 12 | React, responsive prototype | Existing React workspace. Prior audit covered selected browser journeys. | Retest existing UI and preserve its branding. | NOT TESTED in this audit |
 | 11–12 | Node REST, MySQL and layered architecture | React originally used Dexie and dormant Firebase helpers. | Added connected mode, MySQL driver and schema in `server/`. Isolated DB verification pending. | BLOCKED |
-| 12 | JWT, role checks and password hashing | Demo identities were selected in the browser. | Added JWT and Argon2id in `server/auth.mjs`, scoped queries and staff provisioning. Crypto tests passed; connected auth needs MySQL. | BLOCKED |
-| 3–5, 7, 12 | Fault, recommendations, cost and time from Python ML | Standalone local rule engine. No verified labeled repair dataset. | Added training, holdout evaluation and inference in `ml/`; Node prediction endpoint and React review display. Algorithm test passed. Train on approved data and verify hosted inference. | BLOCKED |
+| 12 | JWT, role checks and password hashing | Demo identities were selected in the browser. | Added JWT and Argon2id in `server/authentication/jwt-and-passwords.mjs`, scoped queries and staff provisioning. Crypto tests passed; connected auth needs MySQL. | BLOCKED |
+| 3–5, 7, 12 | Fault, recommendations, cost and time from Python ML | Standalone local rule engine. No verified labeled repair dataset. | Added training, holdout evaluation and inference in `ai/`; Node prediction endpoint and React review display. Algorithm test passed. Train on approved data and verify hosted inference. | BLOCKED |
 | 3–5, 7, 11 | Automatic technician allocation | Repairs originally accepted a manually selected technician. | Added shared scorer, profile, history and manual override. Local scoring and repository tests passed. | FIXED AND RETESTED locally. BLOCKED on MySQL |
 | 4, 7, 11–12 | Intake, repair stages, history and live tracking | Local records and status history. | Added connected intake, status transactions, and polling. Cross-account and database verification pending. | BLOCKED |
 | 4, 7, 11–12 | Inventory, invoicing, payments, reporting | Originally backed by the browser repository. | Added MySQL stock movement, invoice, payment and report routes plus React forms. Shared invoice formula and amount validation tests passed. Isolated transaction workflow remains pending. | BLOCKED |

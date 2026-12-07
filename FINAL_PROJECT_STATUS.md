@@ -1,5 +1,7 @@
 # FixFlow academic project status
 
+> Earlier project notes. [Current technology compliance report](TECHNOLOGY_COMPLIANCE_REPORT.md).
+
 **Partial implementation. Full proposal compliance is unverified.**
 
 The original browser-local workspace is preserved. Local multi-factor assignment is implemented and tested. The connected mode adds a React client and Node routes backed by a MySQL schema, plus a Python training and inference pipeline that requires authorized labeled data.

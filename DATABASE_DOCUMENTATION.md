@@ -1,6 +1,6 @@
 # Database documentation
 
-The connected workspace uses `server/001-core.sql` with MySQL InnoDB. Startup applies additive `CREATE TABLE IF NOT EXISTS` statements. The local demo keeps its Dexie schema and existing records. No automatic data import or migration between the two stores was run.
+The connected workspace uses `database/migrations/001-core.sql` with MySQL InnoDB. Startup applies additive `CREATE TABLE IF NOT EXISTS` statements. The local demo keeps its Dexie schema and existing records. No automatic data import or migration between the two stores was run.
 
 ```mermaid
 erDiagram
