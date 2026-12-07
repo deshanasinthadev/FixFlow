@@ -21,7 +21,7 @@
     "**/dist": true,
     "**/.cache": true,
     "**/__pycache__": true,
-    "**/.venv": true,
+    "**/.venv": true,7
     "**/venv": true,
     "**/coverage": true,
     "**/.demo-runtime": true,
