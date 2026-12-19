@@ -139,10 +139,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setToasts((current) => current.filter((toast) => toast.id !== id));
   }, []);
 
-  /** Loads the authoritative state from MySQL. */
+  /** Loads the authoritative state from MySQL (requires a signed-in session). */
   const reload = useCallback(async () => {
     try {
-      const state = await loadState();
+      const state = await loadState(currentToken());
       setDb(state.db as Database);
       setLoadError(null);
       if (state.autoSeed?.seeded) {
@@ -155,9 +155,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   }, [pushToast]);
 
+  // Business data is only loaded for a signed-in user: the API rejects
+  // anonymous reads, so the login screen never exposes customer records.
+  const signedIn = Boolean(auth.session?.userId);
   useEffect(() => {
+    if (!signedIn) {
+      setDb(emptyDatabase());
+      setLoadError(null);
+      setReady(true);
+      return;
+    }
+    setReady(false);
     void reload();
-  }, [reload]);
+  }, [signedIn, reload]);
 
   /** Persists the latest state to MySQL (debounced; upsert-only on the server). */
   const scheduleSync = useCallback((next: Database) => {
@@ -255,7 +265,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const resetDemo = useCallback(() => {
     void (async () => {
       try {
-        const result = await seedDemo();
+        const result = await seedDemo(currentToken());
         pushToast("success", `Demo data restored — ${result.inserted} records added, ${result.existing} already present.`);
         await reload();
       } catch (error) {
@@ -303,8 +313,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           <h2 style={{ marginTop: 0 }}>Cannot reach the FixFlow backend</h2>
           <p style={{ color: "var(--muted)", fontSize: 13, lineHeight: 1.7 }}>{loadError}</p>
           <p style={{ color: "var(--muted)", fontSize: 12, lineHeight: 1.7 }}>
-            Start the services with <strong>START_DEMO.bat</strong> (Windows) or <strong>bash start_demo.sh</strong> (Linux/macOS),
-            then retry. The API runs on port 5174 and MySQL on port 3306.
+            Start FixFlow with the <strong>FixFlow</strong> shortcut (or <strong>FixFlow.bat</strong> / <strong>./FixFlow.sh</strong>),
+            then press Retry. If the services were stopped, the database keeps every record.
           </p>
           <button type="button" className="btn primary" onClick={() => { setReady(false); void reload(); }}>
             Retry

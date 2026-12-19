@@ -23,20 +23,42 @@ AI-assisted fault diagnosis with cost/time estimation.
 
 ## Quick Start
 
-**Windows (recommended for the demo):**
+### On a shop / customer PC (production, one port)
+
+**Windows:** double-click **`Setup FixFlow.bat`** once, then **`FixFlow.bat`**
+(or the desktop shortcut it creates).
+
+**Linux / macOS:**
+
+```bash
+./FixFlow.sh
+```
+
+The browser opens **http://localhost:8080** — the API and the built React app are
+served together, and the database engine is bundled (a local MySQL 8 server is
+used automatically when one is running). Installation, MySQL mode, backups,
+networking and troubleshooting: [docs/DEPLOYMENT_GUIDE.md](./docs/DEPLOYMENT_GUIDE.md).
+Customer guide in Sinhala: [docs/CUSTOMER_GUIDE_SI.md](./docs/CUSTOMER_GUIDE_SI.md).
+
+Building the hand-over package (folder + zip for Windows, with offline Python
+packages):
+
+```bash
+node scripts/package-release.mjs          # → release/FixFlow-1.0.0[-win64].zip
+```
+
+### For development (hot reload, three services)
 
 ```bat
 START_DEMO.bat
 ```
 
-**Linux / macOS:**
-
 ```bash
 ./start_demo.sh
 ```
 
-Then open **http://localhost:8443**. Full instructions (including manual start-up and
-troubleshooting): [docs/STARTUP_GUIDE.md](./docs/STARTUP_GUIDE.md).
+Then open **http://localhost:8443** (Vite dev server → API on 5174 → MySQL).
+See [docs/STARTUP_GUIDE.md](./docs/STARTUP_GUIDE.md).
 
 **Demo accounts** — password for all: `Demo@123`
 
@@ -55,9 +77,10 @@ frontend/   React.js UI — pages, components, business rules, API client
 backend/    Node.js REST API — routes, authentication, database access, AI proxy
 database/   MySQL schema (schema.sql) and demo data (seedDemoData.ts + SQL snapshot)
 ai/         Python AI service — rule engine + ML models (training, models, predictions)
-tests/      Automated tests — frontend e2e, backend API, database integrity, AI/ML
-scripts/    Helper scripts — local database server, service control, diagnostics
-docs/       All guides: architecture, database, AI, compliance report, viva guide
+tests/      Automated tests — browser e2e, backend API, database integrity, AI/ML
+scripts/    Service manager (fixflow.mjs), release packager, bundled database engine
+docs/       All guides: deployment, customer guide (Sinhala), architecture, AI, viva
+FixFlow.bat / FixFlow.sh / Setup FixFlow.bat / Stop FixFlow.bat   Customer launchers
 ```
 
 Detailed folder-by-folder explanation: [PROJECT_STRUCTURE.md](./PROJECT_STRUCTURE.md).
@@ -71,7 +94,9 @@ Feature-by-feature code map: [CODEBASE_GUIDE.md](./CODEBASE_GUIDE.md).
 | [PROJECT_STRUCTURE.md](./PROJECT_STRUCTURE.md) | Where is every file and folder? |
 | [CODEBASE_GUIDE.md](./CODEBASE_GUIDE.md) | Where is each feature implemented? |
 | [TECHNOLOGY_GUIDE.md](./TECHNOLOGY_GUIDE.md) | Why each technology, in simple terms |
-| [docs/STARTUP_GUIDE.md](./docs/STARTUP_GUIDE.md) | How to run everything |
+| [docs/DEPLOYMENT_GUIDE.md](./docs/DEPLOYMENT_GUIDE.md) | Install and run FixFlow on a shop PC, MySQL mode, backups, troubleshooting |
+| [docs/CUSTOMER_GUIDE_SI.md](./docs/CUSTOMER_GUIDE_SI.md) | සිංහල customer guide — install, login, daily use, backup |
+| [docs/STARTUP_GUIDE.md](./docs/STARTUP_GUIDE.md) | How to run everything (development) |
 | [docs/architecture/SYSTEM_ARCHITECTURE.md](./docs/architecture/SYSTEM_ARCHITECTURE.md) | Three-layer architecture + diagrams |
 | [docs/diagrams/SYSTEM_FLOWS.md](./docs/diagrams/SYSTEM_FLOWS.md) | Step-by-step execution flows |
 | [docs/DATABASE_GUIDE.md](./docs/DATABASE_GUIDE.md) | MySQL schema, tables, demo data |

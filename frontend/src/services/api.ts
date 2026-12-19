@@ -63,8 +63,8 @@ export function apiPost<T>(path: string, body: unknown, token?: string): Promise
 }
 
 /** Loads the full application state (assembled from the MySQL tables). */
-export function loadState(): Promise<{ ok: boolean; schemaVersion: number; db: any; autoSeed?: { seeded: boolean; reason: string } }> {
-  return apiGet("/state");
+export function loadState(token?: string): Promise<{ ok: boolean; schemaVersion: number; db: any; autoSeed?: { seeded: boolean; reason: string } }> {
+  return apiGet("/state", token);
 }
 
 /** Persists state changes (upsert-only — never deletes rows). */
@@ -73,8 +73,8 @@ export function saveState(db: unknown, token?: string): Promise<{ ok: boolean; i
 }
 
 /** Runs the idempotent demo seeder (inserts missing records only). */
-export function seedDemo(): Promise<{ ok: boolean; inserted: number; existing: number }> {
-  return apiPost("/seed", {});
+export function seedDemo(token?: string): Promise<{ ok: boolean; inserted: number; existing: number }> {
+  return apiPost("/seed", {}, token);
 }
 
 export function health(): Promise<any> {

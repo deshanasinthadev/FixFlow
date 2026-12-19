@@ -21,8 +21,18 @@ export async function ensureSeeded(): Promise<{ seeded: boolean; reason: string 
   return { seeded: false, reason: "database already has records" };
 }
 
+/**
+ * Guard for endpoints that expose business data. Reads stay open only when
+ * REQUIRE_AUTH=false (used by the automated tests); the customer build keeps
+ * them closed so no one can read customer/repair data without signing in.
+ */
+function readGuard(req: Parameters<typeof requireAuth>[0], res: Parameters<typeof requireAuth>[1], next: Parameters<typeof requireAuth>[2]): void {
+  if (!config.requireAuthForReads) return next();
+  requireAuth(req, res, next);
+}
+
 /** GET /api/state — the complete application state assembled from MySQL. */
-stateRouter.get("/api/state", async (_req, res) => {
+stateRouter.get("/api/state", readGuard, async (_req, res) => {
   try {
     const auto = await ensureSeeded();
     const state = await loadState();
@@ -48,7 +58,7 @@ stateRouter.post("/api/state", requireAuth, async (req, res) => {
 });
 
 /** POST /api/seed — inserts missing demo records (idempotent, never deletes). */
-stateRouter.post("/api/seed", async (_req, res) => {
+stateRouter.post("/api/seed", requireAuth, async (_req, res) => {
   try {
     if (config.db.name !== config.demoDbName) {
       res.status(400).json({

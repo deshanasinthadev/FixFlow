@@ -1,6 +1,11 @@
 # Startup Guide
 
-How to run FixFlow on a demo machine (Windows) or for development.
+How to run FixFlow for development (hot reload, three services) or how the
+production build runs.
+
+> **Installing on a shop PC?** Use [DEPLOYMENT_GUIDE.md](./DEPLOYMENT_GUIDE.md) —
+> `Setup FixFlow.bat` then `FixFlow.bat`, one port (8080), no MySQL installation
+> needed. This page describes the developer setup (Vite on 8443).
 
 ## Requirements
 
@@ -9,7 +14,7 @@ How to run FixFlow on a demo machine (Windows) or for development.
 | Node.js | 18 or newer | `node -v` |
 | npm | comes with Node | `npm -v` |
 | Python | 3.11 or newer | `python --version` |
-| MySQL | 8.x | `mysql --version` (service must be running) |
+| MySQL | 8.x | `mysql --version` (service must be running) — or use the bundled engine below |
 
 ## Option A — one click (recommended for the demo)
 
@@ -105,16 +110,31 @@ Password for all: **`Demo@123`**
 - never resets demo data (seeding is additive and idempotent)
 - migrations are `CREATE TABLE IF NOT EXISTS` only
 
-## Sandbox/CI development database
+## No MySQL installed? (sandbox / single-PC development)
 
-Where system MySQL cannot be installed, `scripts/database/dbctl.sh start` runs a
-local MySQL-protocol development server (see `docs/DATABASE_GUIDE.md`). It is not
-needed on the demo machine.
-
-## Production build (optional)
+`node scripts/fixflow.mjs start` (the production launcher) detects a running MySQL
+server automatically and otherwise starts the bundled MySQL-compatible engine.
+For development you can also run the database alone:
 
 ```bash
-cd frontend
-npm run build     # typecheck + build to frontend/dist
-npm run preview   # serve the production build
+scripts/database/dbctl.sh start      # MySQL wire protocol on 3306, data in .data/duckdb
+scripts/database/dbctl.sh status
+scripts/database/dbctl.sh stop
 ```
+
+`DB_MODE` in `backend/.env` controls this: `auto` (default), `embedded` or
+`external`. See [DEPLOYMENT_GUIDE.md](./DEPLOYMENT_GUIDE.md#5-database-modes).
+
+## Production build (what the customer runs)
+
+```bash
+cd frontend && npm run build       # typecheck + build → frontend/dist
+cd ../backend && npm run build     # bundle the API → backend/dist/*.mjs
+
+node scripts/fixflow.mjs start     # API + web app on :8080, AI on :8090
+node scripts/fixflow.mjs status
+node scripts/fixflow.mjs stop
+```
+
+The API serves `frontend/dist` itself, so there is no Vite process in production.
+`node scripts/package-release.mjs` builds the complete hand-over folder and zip.
