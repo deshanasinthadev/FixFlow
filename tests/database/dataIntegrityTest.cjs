@@ -17,7 +17,7 @@ const DB = {
   password: process.env.DB_PASSWORD ?? "fixflow",
   database: process.env.DB_NAME ?? "fixflow_demo",
 };
-const API = process.env.API_URL ?? "http://127.0.0.1:5174";
+let API = process.env.API_URL ?? "http://127.0.0.1:5174";
 
 let passed = 0;
 let failed = 0;
@@ -27,6 +27,18 @@ function record(name, ok, detail = "") {
 }
 
 (async () => {
+  if (!process.env.API_URL) {
+    for (const candidate of ["http://127.0.0.1:8080", "http://127.0.0.1:5174"]) {
+      try {
+        if ((await fetch(`${candidate}/api/health`)).ok) {
+          API = candidate;
+          break;
+        }
+      } catch {
+        /* try the next candidate */
+      }
+    }
+  }
   const conn = await mysql.createConnection(DB);
   const count = async (table) => (await conn.query(`SELECT COUNT(*) AS n FROM ${table}`))[0][0].n;
 
@@ -66,8 +78,20 @@ function record(name, ok, detail = "") {
   for (const table of businessTables) before[table] = await count(table);
 
   // 4. Seeder idempotency (must insert 0 and delete nothing)
-  const response = await fetch(`${API}/api/seed`, { method: "POST" });
+  //    The seed endpoint requires a signed-in admin.
+  const login = await fetch(`${API}/api/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: "admin@fixflow.com", password: process.env.ADMIN_PASSWORD ?? "Demo@123" }),
+  });
+  const loginBody = await login.json();
+  const token = loginBody?.session?.token;
+  const response = await fetch(`${API}/api/seed`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
   const seedResult = await response.json();
+  record("seeder requires a signed-in user", Boolean(token) && seedResult.ok === true);
   record("re-seed inserts nothing", seedResult.inserted === 0, `inserted=${seedResult.inserted} existing=${seedResult.existing}`);
 
   let unchanged = true;

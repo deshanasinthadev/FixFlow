@@ -1,0 +1,11 @@
+# Bundled MySQL-compatible database engine.
+#
+# FixFlow normally talks to a real MySQL 8 server. For a single-PC installation
+# (e.g. a repair shop with no database administrator) the same SQL can be served
+# by mysql-mimic — a MySQL wire-protocol server — with rows stored in a DuckDB
+# file. The Node.js backend cannot tell the difference: it still speaks MySQL.
+#
+# Installed automatically by "Setup FixFlow" / `node scripts/fixflow.mjs setup`.
+duckdb==2.0.1
+mysql-mimic==3.0.5
+sqlglot==30.41.0

@@ -133,8 +133,9 @@ FixFlow/
 │       └── evaluation_results.json generated metrics (machine-readable)
 │
 ├── tests/                        automated tests
-│   ├── e2e/                        browser end-to-end walkthrough (puppeteer)
-│   │   └── test.cjs                opens every page, creates records, screenshots
+│   ├── e2e/                        browser end-to-end tests (puppeteer)
+│   │   ├── test.cjs                opens every page, creates records, screenshots
+│   │   └── productionSmokeTest.cjs customer build: login → data → reload → sign-out
 │   ├── backend/
 │   │   └── apiSmokeTest.cjs        REST API + JWT checks
 │   ├── database/
@@ -143,9 +144,12 @@ FixFlow/
 │       └── ml_test.py              ML prediction checks + example inputs/outputs
 │
 ├── scripts/                      helper scripts
+│   ├── fixflow.mjs                 service manager (setup/start/stop/backup/restore/reset)
+│   ├── package-release.mjs         builds the customer release folder + zip
+│   ├── windows-shortcut.ps1        desktop shortcut created by "Setup FixFlow.bat"
 │   ├── database/
-│   │   ├── dbctl.sh                start/stop local database (dev sandboxes)
-│   │   └── mysql_server.py         MySQL-protocol dev database server
+│   │   ├── dbctl.sh                start/stop the bundled database alone
+│   │   └── mysql_server.py         bundled MySQL-protocol engine (mysql-mimic + DuckDB)
 │   ├── diagnostics/
 │   │   └── probe.cjs               connectivity probe
 │   ├── restructure_frontend.py     (historical) one-time folder restructure tool
@@ -160,12 +164,20 @@ FixFlow/
 │   ├── FILE_MIGRATION_MAP.md
 │   ├── SIMPLE_PROJECT_EXPLANATION.md   (presentation & viva guide)
 │   ├── STARTUP_GUIDE.md
+│   ├── DEPLOYMENT_GUIDE.md           install + operate on a shop PC
+│   ├── CUSTOMER_GUIDE_SI.md          සිංහල customer guide
+│   ├── PRODUCTION_TEST_REPORT.md     customer-build verification results
 │   ├── REGRESSION_TEST_REPORT.md
 │   ├── evidence/                     screenshots + test evidence of the demo-data fix
 │   └── legacy/                       old unused implementations (archived, see its README)
 │
-├── START_DEMO.bat                one-click startup (Windows)
-├── start_demo.sh                 one-click startup (Linux/macOS)
+├── FixFlow.bat                   customer launcher — double-click (Windows)
+├── Setup FixFlow.bat             first-time setup / repair (Windows)
+├── Stop FixFlow.bat              stop the services (Windows)
+├── FixFlow.sh                    customer launcher (Linux/macOS)
+├── README-FIRST.txt              one-page quick start shipped to the customer
+├── START_DEMO.bat                developer startup, hot reload (Windows)
+├── start_demo.sh                 developer startup, hot reload (Linux/macOS)
 ├── README.md                     project overview
 ├── START_HERE.md                 read this first
 ├── PROJECT_STRUCTURE.md          this file
@@ -180,7 +192,7 @@ FixFlow/
 - **`database/`** — the MySQL schema and demo data in one place.
 - **`ai/`** — the Python AI service: rules + trained machine-learning models.
 - **`tests/`** — automated tests for every layer.
-- **`scripts/`** — helper scripts (local database, service control).
+- **`scripts/`** — service manager, release packager and the bundled database engine.
 - **`docs/`** — every guide and report.
 
 ## What was intentionally NOT changed

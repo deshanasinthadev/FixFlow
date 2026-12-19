@@ -69,8 +69,22 @@ managers, technicians, cashiers and customers.
 
 ## How to run the system
 
-1. Install **Node.js 18+**, **Python 3.11+** and **MySQL 8** (or use the bundled local
-   database script for development — see the startup guide).
+### Shop PC / customer installation (single port)
+
+1. Install **Node.js 18+** and **Python 3.10+** (no MySQL installation required —
+   FixFlow uses a local MySQL 8 server when one exists, otherwise its bundled
+   MySQL-compatible engine).
+2. Double-click **`Setup FixFlow.bat`** once (Windows) or run **`./FixFlow.sh`**
+   (Linux/macOS) — this prepares everything.
+3. Double-click **`FixFlow.bat`** and open **http://localhost:8080**.
+   Log in with `admin@fixflow.com` / `Demo@123` and change the password.
+
+Full customer documentation: [`docs/DEPLOYMENT_GUIDE.md`](./docs/DEPLOYMENT_GUIDE.md)
+and [`docs/CUSTOMER_GUIDE_SI.md`](./docs/CUSTOMER_GUIDE_SI.md) (Sinhala).
+
+### Development (hot reload)
+
+1. Install **Node.js 18+**, **Python 3.11+** and **MySQL 8**.
 2. Double-click **`START_DEMO.bat`** (Windows) or run **`./start_demo.sh`** (Linux/macOS).
 3. Open **http://localhost:8443** and log in with `admin@fixflow.com` / `Demo@123`.
 

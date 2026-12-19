@@ -13,6 +13,13 @@ import { Icon } from "../components/ui/Icon";
  * Uses Firebase Authentication with Cloud Functions backend.
  * The session is managed via Firebase Auth tokens with custom claims.
  */
+/**
+ * The development build shows one-click demo logins (password Demo@123).
+ * The customer build is compiled with VITE_HIDE_DEMO_ACCOUNTS=true, so only the
+ * real sign-in form is shown — starter credentials come from README-FIRST.txt.
+ */
+const SHOW_DEMO_ACCOUNTS = (import.meta.env.VITE_HIDE_DEMO_ACCOUNTS ?? "false") !== "true";
+
 export function LoginPage() {
   const { signIn, loading } = useAuth();
   const [email, setEmail] = useState("");
@@ -73,10 +80,10 @@ export function LoginPage() {
           <div className="auth-trust">
             <Icon name="alert" />
             <span>
-              <strong>Local demonstration build</strong>
+              <strong>{SHOW_DEMO_ACCOUNTS ? "Local demonstration build" : "Installed on this computer"}</strong>
               <small>
-                Backend API runs locally. Data is stored in MySQL and survives restarts.
-                Sign-in verifies against the MySQL user table.
+                The FixFlow API and database run locally on this PC. Every record survives
+                restarts, and access always requires a user account.
               </small>
             </span>
           </div>
@@ -88,7 +95,7 @@ export function LoginPage() {
           <div className="login-heading">
             <span>WELCOME BACK</span>
             <h2>Sign in to FixFlow Repair</h2>
-            <p>Use a demonstration account below, or enter credentials manually.</p>
+            <p>{SHOW_DEMO_ACCOUNTS ? "Use a demonstration account below, or enter credentials manually." : "Enter the email address and password of your FixFlow account."}</p>
           </div>
 
           {error && (
@@ -143,6 +150,8 @@ export function LoginPage() {
             </Button>
           </form>
 
+          {SHOW_DEMO_ACCOUNTS && (
+            <>
           <div className="demo-divider">
             <span>Demonstration accounts</span>
           </div>
@@ -182,9 +191,11 @@ export function LoginPage() {
           <p className="demo-hint">
             Demo password: <strong>{DEMO_PASSWORD}</strong>
           </p>
+            </>
+          )}
         </Card>
         <p className="auth-footer">
-          Demo environment · FixFlow API · MySQL persistence
+          {SHOW_DEMO_ACCOUNTS ? "Demo environment · FixFlow API · MySQL persistence" : "FixFlow · local installation"}
         </p>
       </div>
     </div>
